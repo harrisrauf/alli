@@ -1,0 +1,18 @@
+# Alli gitleaks config. The default ruleset covers common credential shapes;
+# this file exists for project-specific allowlisting of CONFIRMED false positives only.
+# Keep the allowlist minimal and reviewed — an over-broad allowlist is how a real
+# leaked secret slips through.
+
+title = "Alli gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Confirmed false positives only — add an entry here only after verifying it is NOT a real credential."
+regexes = [
+  # '''example-known-false-positive-pattern''',
+]
+paths = [
+  # "tests/fixtures/**",   # only if fake credentials in fixtures trip the scanner; prefer unique obvious fakes first
+]

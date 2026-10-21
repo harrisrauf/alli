@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "vitest": {
+    "configFile": "vitest.config.ts"
+  },
+  "mutate": ["src/markdown/index.ts", "src/store.ts", "src/greeting.ts"],
+  "coverageAnalysis": "perTest",
+  "ignorePatterns": ["src-tauri", "dist", "test-results", "playwright-report", ".stryker-tmp"],
+  "reporters": ["clear-text", "progress"],
+  "thresholds": {
+    "high": 80,
+    "low": 50,
+    "break": 0
+  },
+  "tempDirName": ".stryker-tmp"
+}

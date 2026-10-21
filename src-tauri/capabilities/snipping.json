@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "snipping",
+  "description": "Minimal capability for the screen-selection overlay (events + app commands only)",
+  "windows": ["snipping"],
+  "permissions": ["core:default"]
+}

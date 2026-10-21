@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Pre-commit secret scan. Enable per clone with:
+#   git config core.hooksPath .githooks
+# Fast and coarse on purpose: a backstop, not a substitute for review.
+set -euo pipefail
+
+TARGET_FILES=$(git diff --cached --name-only --diff-filter=ACM || true)
+if [ -z "$TARGET_FILES" ]; then
+  exit 0
+fi
+
+PATTERN='(AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})'
+
+FOUND=0
+for f in $TARGET_FILES; do
+  [ -f "$f" ] || continue
+  if grep -EqI "$PATTERN" "$f" 2>/dev/null; then
+    echo "BLOCKED: possible secret pattern found in $f" >&2
+    FOUND=1
+  fi
+done
+
+if [ "$FOUND" -eq 1 ]; then
+  echo "Remove the credential (and rotate it if it is real) before committing." >&2
+  exit 1
+fi
+
+exit 0

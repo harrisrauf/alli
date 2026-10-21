@@ -1,0 +1,66 @@
+[package]
+name = "alli"
+version = "0.1.0"
+description = "Resident, instant-summon AI companion for Windows — BYOK, local-first, deliberately non-agentic."
+authors = ["harrisrauf"]
+edition = "2021"
+
+[lib]
+# The `_lib` suffix keeps the lib name unique from the bin name (Windows conflict,
+# see https://github.com/rust-lang/cargo/issues/8519).
+name = "alli_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# Production builds embed the frontend. Tauri's `dev` cfg is the inverse of
+# this feature, so without it a release binary still loads `devUrl`
+# (localhost:1420) instead of the bundled assets. DO NOT REMOVE.
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-updater = "2"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Variant"] }
+# Already in the tree via tauri-plugin-autostart; used to read the real Run and
+# StartupApproved state so launch-at-sign-in can reconcile (see autostart.rs).
+windows-registry = "0.6.1"
+webview2-com = "0.39"
+uuid = { version = "1.27.0", features = ["v4"] }
+keyring = "4.2.0"
+futures-util = "0.3.34"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
+tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "time", "sync"] }
+reqwest = { version = "0.13.5", features = ["json", "stream", "multipart"] }
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# The capture/encode hot path (snipping overlay) must not crawl in the dev
+# build the owner actually tests: optimize this crate lightly and every
+# dependency (image, codecs, base64) fully, even in dev/test profiles.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[dev-dependencies]
+proptest = "1"
+wiremock = "0.6.5"

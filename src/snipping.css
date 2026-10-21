@@ -1,0 +1,65 @@
+/* Screen-selection overlay (Alt+Shift+S): the frozen frame fills the window,
+ * everything outside the selection is dimmed, the selection stays bright. */
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* Transparent: the overlay shows instantly over the live screen and the
+   * frozen frame fades in behind the dim veil when the encode lands. */
+  background: transparent;
+  font-family: "Commit Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+}
+
+.shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dim {
+  position: absolute;
+  inset: 0;
+  /* A light veil only: the aim view stays close to full brightness so the
+   * frozen screen reads as clear as the native snip tools. The strong "dull"
+   * treatment happens while dragging, when the selection ring's shadow dims
+   * everything outside the selected region. */
+  background: rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+}
+
+.selection {
+  position: absolute;
+  border: 2px solid #fff;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+}
+
+.hint {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}

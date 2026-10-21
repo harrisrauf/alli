@@ -1,0 +1,5 @@
+# cargo-mutants configuration (run from src-tauri/).
+# Usage: cargo mutants --jobs 4            (full sweep, scheduled in CI)
+#        cargo mutants --file src/hotkey.rs (targeted)
+timeout_multiplier = 2.0
+exclude_globs = ["src/main.rs", "build.rs"]

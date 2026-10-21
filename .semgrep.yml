@@ -1,0 +1,45 @@
+# Alli — project-specific Semgrep rules, layered on top of p/typescript in CI.
+# These mirror the deterministic checks in scripts/check-boundaries.mjs; keep both.
+# Keep the false-positive rate at zero: a noisy rule trains people to ignore findings.
+
+rules:
+  - id: alli-unsafe-html-assignment
+    languages: [typescript]
+    message: >-
+      Raw HTML assignment outside src/markdown. Render untrusted content only
+      through the sanitized markdown renderer. See docs/SECURITY-PATTERNS.md F2.
+    severity: ERROR
+    paths:
+      exclude:
+        - "src/markdown/*"
+        - "tests/*"
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = ...
+          - pattern: $EL.insertAdjacentHTML(...)
+
+  - id: alli-no-webview-storage
+    languages: [typescript]
+    message: >-
+      Webview storage is not used in Alli; secrets and state never belong in the
+      webview. See docs/SECURITY-PATTERNS.md F1.
+    severity: ERROR
+    paths:
+      exclude:
+        - "tests/*"
+    pattern-either:
+      - pattern: localStorage.setItem(...)
+      - pattern: sessionStorage.setItem(...)
+
+  - id: alli-no-dynamic-code-execution
+    languages: [typescript]
+    message: >-
+      Dynamic code execution is never allowed in Alli (content is data, not code).
+      See docs/SECURITY-PATTERNS.md F2/F3.
+    severity: ERROR
+    paths:
+      exclude:
+        - "tests/*"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
