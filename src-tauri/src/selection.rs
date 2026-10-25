@@ -289,6 +289,7 @@ mod win {
         log_injection_context();
         let start = std::time::Instant::now();
         let mut on_pending = Some(on_pending);
+        #[cfg(debug_assertions)]
         let mut eager_fired = false;
         let fast_phase = std::time::Duration::from_millis(120);
         let mut changed = false;
@@ -301,7 +302,10 @@ mod win {
             }
             if start.elapsed() >= EAGER_SHOW {
                 if let Some(callback) = on_pending.take() {
-                    eager_fired = true;
+                    #[cfg(debug_assertions)]
+                    {
+                        eager_fired = true;
+                    }
                     callback();
                 }
             }
