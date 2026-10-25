@@ -24,6 +24,32 @@
 /// composer (or the provider request that follows a send).
 pub const MAX_SELECTION_CHARS: usize = 32_000;
 
+/// Read attempts after the clipboard sequence number changed. The owner of the
+/// copy (a browser, an editor) can still hold the clipboard open for a few
+/// milliseconds after publishing the data, and an immediate OpenClipboard then
+/// fails even though the text is on its way. Failing here used to surface as
+/// "nothing was selected". Ten attempts at 10 ms covers the observed window.
+const READ_ATTEMPTS: usize = 10;
+const READ_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Retries a clipboard read while the copier still holds it open. Pure enough
+/// to unit test: `read` is any fallible one-shot read.
+fn read_with_retry(
+    mut read: impl FnMut() -> Option<String>,
+    attempts: usize,
+    pause: std::time::Duration,
+) -> Option<String> {
+    for attempt in 0..attempts {
+        if let Some(text) = read() {
+            return Some(text);
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    None
+}
+
 /// Emitted with the grabbed selection right after the window is raised.
 #[derive(Clone, serde::Serialize)]
 pub struct SelectionPrefill {
@@ -116,15 +142,28 @@ mod win {
     fn read_clipboard_text() -> Option<String> {
         unsafe {
             if OpenClipboard(None).is_err() {
+                #[cfg(debug_assertions)]
+                dev_log("read failed: OpenClipboard");
                 return None;
             }
             let result = (|| {
-                let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+                let handle = match GetClipboardData(CF_UNICODETEXT.0 as u32) {
+                    Ok(handle) => handle,
+                    Err(_) => {
+                        #[cfg(debug_assertions)]
+                        dev_log("read failed: no CF_UNICODETEXT (delayed render not there yet?)");
+                        return None;
+                    }
+                };
                 if handle.is_invalid() {
+                    #[cfg(debug_assertions)]
+                    dev_log("read failed: invalid CF_UNICODETEXT handle");
                     return None;
                 }
                 let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u16;
                 if ptr.is_null() {
+                    #[cfg(debug_assertions)]
+                    dev_log("read failed: GlobalLock");
                     return None;
                 }
                 let mut len = 0usize;
@@ -235,8 +274,11 @@ mod win {
         let previous = previous_text();
         let before = unsafe { GetClipboardSequenceNumber() };
         send_ctrl_c();
+        #[cfg(debug_assertions)]
+        log_injection_context();
         let start = std::time::Instant::now();
         let mut on_pending = Some(on_pending);
+        let mut eager_fired = false;
         let fast_phase = std::time::Duration::from_millis(120);
         let mut changed = false;
         while start.elapsed() < COPY_DEADLINE {
@@ -248,10 +290,16 @@ mod win {
             }
             if start.elapsed() >= EAGER_SHOW {
                 if let Some(callback) = on_pending.take() {
+                    eager_fired = true;
                     callback();
                 }
             }
         }
+        #[cfg(debug_assertions)]
+        dev_log(&format!(
+            "poll ended after {} ms (changed={changed}, eager={eager_fired})",
+            start.elapsed().as_millis()
+        ));
         if !changed {
             // One last look: a copy that landed exactly on the deadline wins.
             changed = unsafe { GetClipboardSequenceNumber() } != before;
@@ -261,11 +309,32 @@ mod win {
             dev_log("no clipboard change after Ctrl+C (no selection, or the app declined to copy)");
             return None;
         }
-        let Some(text) = read_clipboard_text() else {
+        #[cfg(debug_assertions)]
+        let mut read_attempts = 0usize;
+        let text = super::read_with_retry(
+            || {
+                #[cfg(debug_assertions)]
+                {
+                    read_attempts += 1;
+                }
+                read_clipboard_text()
+            },
+            super::READ_ATTEMPTS,
+            super::READ_RETRY,
+        );
+        #[cfg(debug_assertions)]
+        dev_log(&format!("read settled on attempt {read_attempts}"));
+        let Some(text) = text else {
             #[cfg(debug_assertions)]
             dev_log("clipboard changed but reading text failed");
             return None;
         };
+        #[cfg(debug_assertions)]
+        dev_log(&format!(
+            "read {} chars (previous plain text: {})",
+            text.chars().count(),
+            previous.is_some()
+        ));
         if let Some(previous) = previous {
             let _ = write_clipboard_text(&previous);
         }
@@ -276,6 +345,27 @@ mod win {
             None => "clipboard held only whitespace".to_string(),
         });
         normalized
+    }
+
+    /// Debug-only: is our own window the foreground at injection time? That is
+    /// the difference between "the copy never reached the page" and "the page
+    /// declined to copy". No titles or content are logged.
+    #[cfg(debug_assertions)]
+    fn log_injection_context() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+
+        let hwnd = unsafe { GetForegroundWindow() };
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        dev_log(&format!(
+            "injected with foreground self={} (pid {pid}, ours {})",
+            pid == std::process::id(),
+            std::process::id()
+        ));
     }
 }
 
@@ -318,5 +408,39 @@ mod tests {
         assert!(out.starts_with(&"x".repeat(64)));
         assert!(out.ends_with("[…selection truncated]"));
         assert_eq!(out.matches('x').count(), MAX_SELECTION_CHARS);
+    }
+
+    #[test]
+    fn a_locked_clipboard_is_retried_until_the_copier_lets_go() {
+        let mut calls = 0;
+        let text = read_with_retry(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    None
+                } else {
+                    Some("selected".into())
+                }
+            },
+            5,
+            std::time::Duration::from_millis(0),
+        );
+        assert_eq!(text.as_deref(), Some("selected"));
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_read_that_never_settles_gives_up_within_the_attempt_budget() {
+        let mut calls = 0;
+        let text = read_with_retry(
+            || {
+                calls += 1;
+                None
+            },
+            4,
+            std::time::Duration::from_millis(0),
+        );
+        assert_eq!(text, None);
+        assert_eq!(calls, 4);
     }
 }
