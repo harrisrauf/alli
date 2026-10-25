@@ -167,6 +167,15 @@ impl Database {
         .optional()
     }
 
+    /// The whole settings table in one read, for the startup batch. One IPC
+    /// round trip instead of one per key.
+    pub fn all_settings(&self) -> rusqlite::Result<std::collections::BTreeMap<String, String>> {
+        let conn = self.conn.lock().expect("database lock poisoned");
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         let conn = self.conn.lock().expect("database lock poisoned");
         conn.execute(

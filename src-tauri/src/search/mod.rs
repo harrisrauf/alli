@@ -157,18 +157,10 @@ pub async fn search(
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent(crate::reader::USER_AGENT)
-        .build()
-        .map_err(|err| err.to_string())
-}
-
 /// Brave Web Search. Endpoint is a parameter so contract tests can point it at
 /// a local mock; production always uses `BRAVE_ENDPOINT`.
 pub async fn brave_at(endpoint: &str, key: &str, query: &str) -> Result<Vec<SearchResult>, String> {
-    let response = client()?
+    let response = crate::http::search_client()?
         .get(format!(
             "{endpoint}?q={}&count={MAX_RESULTS}",
             encode_query(query)
@@ -212,7 +204,7 @@ pub async fn tavily_at(
     key: &str,
     query: &str,
 ) -> Result<Vec<SearchResult>, String> {
-    let response = client()?
+    let response = crate::http::search_client()?
         .post(endpoint)
         .bearer_auth(key)
         .json(&serde_json::json!({
@@ -248,7 +240,7 @@ pub async fn tavily_at(
 /// A user-configured SearXNG instance (`format=json` must be enabled there).
 pub async fn searxng_at(base: &str, query: &str) -> Result<Vec<SearchResult>, String> {
     let endpoint = format!("{}/search", base.trim_end_matches('/'));
-    let response = client()?
+    let response = crate::http::search_client()?
         .get(format!("{endpoint}?q={}&format=json", encode_query(query)))
         .send()
         .await

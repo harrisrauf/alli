@@ -7,6 +7,7 @@ pub mod context;
 mod db;
 mod export;
 mod hotkey;
+mod http;
 mod persona;
 mod providers;
 mod reader;
@@ -196,6 +197,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::settings_get,
+            commands::settings_all,
             commands::settings_set,
             commands::autostart_get,
             commands::autostart_set,

@@ -78,7 +78,7 @@ pub async fn transcribe(
         .part("file", part)
         .text("model", target.model.clone());
 
-    let mut request = super::http_client()?.post(url).multipart(form);
+    let mut request = crate::http::api_client()?.post(url).multipart(form);
     if let Some(key) = target
         .api_key
         .as_deref()

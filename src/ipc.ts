@@ -42,6 +42,7 @@ function asUnsubscribe(unlisten: Promise<UnlistenFn>): Unsubscribe {
 
 export const tauriBackend: Backend = {
   settingsGet: (key) => invoke<string | null>("settings_get", { key }),
+  settingsAll: () => invoke<Record<string, string>>("settings_all"),
   settingsSet: (key, value) => invoke("settings_set", { key, value }),
 
   providersList: () => invoke<ProviderView[]>("providers_list"),
@@ -77,7 +78,7 @@ export const tauriBackend: Backend = {
   skillsImport: (request) => invoke<Skill>("skills_import", { request }),
   skillsSetEnabled: (id, enabled) => invoke("skills_set_enabled", { id, enabled }),
   skillsDelete: (id) => invoke("skills_delete", { id }),
-  transcribe: (audio, mime) => invoke<string>("transcribe", { audio, mime }),
+  transcribe: (audioBase64, mime) => invoke<string>("transcribe", { audioBase64, mime }),
   sttKeySet: (key) => invoke("stt_key_set", { key }),
   sttKeyHas: () => invoke<boolean>("stt_key_has"),
   searchKeySet: (backend, key) => invoke("search_key_set", { backend, key }),
@@ -97,8 +98,8 @@ export const tauriBackend: Backend = {
   autostartGet: () => invoke<AutostartStatus>("autostart_get"),
   autostartSet: (enabled) => invoke<AutostartStatus>("autostart_set", { enabled }),
   attachmentsPick: () => invoke<PickAttachments>("attachments_pick"),
-  attachmentsAddImage: (bytes, name) =>
-    invoke<AttachmentInfo[]>("attachments_add_image", { bytes, name }),
+  attachmentsAddImage: (bytesBase64, name) =>
+    invoke<AttachmentInfo[]>("attachments_add_image", { bytesBase64, name }),
   attachmentsRemove: (id) => invoke<AttachmentInfo[]>("attachments_remove", { id }),
   attachmentsInfo: () => invoke<AttachmentInfo[]>("attachments_info"),
   hotkeySet: (chord) => invoke<string>("hotkey_set", { chord }),

@@ -79,7 +79,9 @@ mod win {
         CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
         GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         keybd_event, GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
@@ -166,8 +168,17 @@ mod win {
                     dev_log("read failed: GlobalLock");
                     return None;
                 }
+                // Bound the scan by the allocation: a process can publish a
+                // handle without a terminator, and walking off the end would
+                // read unrelated memory into the composer.
+                let allocated = GlobalSize(HGLOBAL(handle.0)) / 2;
+                let bound = if allocated == 0 {
+                    512 * 1024usize
+                } else {
+                    allocated
+                };
                 let mut len = 0usize;
-                while *ptr.add(len) != 0 {
+                while len < bound && *ptr.add(len) != 0 {
                     len += 1;
                 }
                 let slice = std::slice::from_raw_parts(ptr, len);

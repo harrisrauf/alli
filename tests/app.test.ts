@@ -130,11 +130,8 @@ function pasteInto(
   return event;
 }
 
-function fakeImageFile(bytes: number[]): { type: string; arrayBuffer: () => Promise<ArrayBuffer> } {
-  return {
-    type: "image/png",
-    arrayBuffer: async () => new Uint8Array(bytes).buffer,
-  };
+function fakeImageFile(bytes: number[]): File {
+  return new File([new Uint8Array(bytes)], "clipboard.png", { type: "image/png" });
 }
 
 describe("app", () => {
@@ -1042,11 +1039,11 @@ describe("app", () => {
   it("attaches pasted images and leaves text pastes untouched", async () => {
     const { root, backend, app } = await mount();
     const input = root.querySelector<HTMLTextAreaElement>('[data-testid="expanded-input"]')!;
-    const calls: Array<{ bytes: number[]; name: string }> = [];
+    const calls: Array<{ bytesBase64: string; name: string }> = [];
     const original = backend.attachmentsAddImage.bind(backend);
-    backend.attachmentsAddImage = async (bytes, name) => {
-      calls.push({ bytes, name });
-      return original(bytes, name);
+    backend.attachmentsAddImage = async (bytesBase64, name) => {
+      calls.push({ bytesBase64, name });
+      return original(bytesBase64, name);
     };
 
     // A text paste flows through natively: no call, not prevented.
@@ -1061,7 +1058,9 @@ describe("app", () => {
     });
     expect(imageEvent.defaultPrevented).toBe(true);
     await waitFor(() => calls.length === 1);
-    expect(calls[0].bytes).toEqual([137, 80, 78, 71]);
+    expect([...atob(calls[0].bytesBase64)].map((char) => char.charCodeAt(0))).toEqual([
+      137, 80, 78, 71,
+    ]);
     expect(calls[0].name).toMatch(/^Pasted image \d{2}-\d{2}-\d{2}\.png$/);
     await waitFor(() => app.store.get().attachments.length === 1);
     expect(root.textContent).toContain("Pasted image");
@@ -2039,7 +2038,9 @@ describe("app", () => {
     root.querySelector<HTMLButtonElement>('[data-testid="settings-tab-advanced"]')!.click();
 
     const remove = root.querySelector<HTMLButtonElement>('[data-testid="stt-key-remove"]')!;
-    expect(remove.hidden).toBe(false);
+    // The keyring lookup is deferred to Settings open, so the Remove control
+    // appears a tick after the panel does.
+    await vi.waitFor(() => expect(remove.hidden).toBe(false));
     remove.click();
     await vi.waitFor(() => expect(storedKeys).toEqual([""]));
     await vi.waitFor(() => expect(remove.hidden).toBe(true));
@@ -2048,8 +2049,8 @@ describe("app", () => {
   it("transcribes a recording into the composer without sending", async () => {
     const backend = createMockBackend();
     const transmitted: Array<{ bytes: number; mime: string }> = [];
-    backend.transcribe = async (audio, mime) => {
-      transmitted.push({ bytes: audio.length, mime });
+    backend.transcribe = async (audioBase64, mime) => {
+      transmitted.push({ bytes: atob(audioBase64).length, mime });
       return "  hello from voice  ";
     };
     const { root, app } = await mountWith(backend);

@@ -9,7 +9,10 @@ async function boot(): Promise<void> {
     return;
   }
 
-  const useMock = new URLSearchParams(location.search).has("mock");
+  // The mock backend exists for the test build only; a shipped build never
+  // loads it even if the webview URL grows a ?mock=1 (E2E builds set VITE_E2E).
+  const useMock =
+    import.meta.env.VITE_E2E === "1" && new URLSearchParams(location.search).has("mock");
   let backend: Backend = tauriBackend;
 
   if (useMock) {

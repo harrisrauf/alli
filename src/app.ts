@@ -129,6 +129,26 @@ function hashText(value: string): number {
   return hash;
 }
 
+/** Base64 for binary IPC payloads: sending bytes as a JSON number array costs
+ * roughly four times the wire size and stalls the UI thread on large images.
+ * FileReader converts natively, off the JavaScript loop. */
+async function base64FromBlob(blob: Blob): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("the file could not be read"));
+    reader.readAsDataURL(blob);
+  });
+  const comma = dataUrl.indexOf(",");
+  return comma >= 0 ? dataUrl.slice(comma + 1) : "";
+}
+
+/** Typewriter paint cadence: fast for short text, slower once the backlog is
+ * large, because each repaint re-renders the whole visible reply. */
+const REVEAL_PAINT_FAST_MS = 45;
+const REVEAL_PAINT_SLOW_MS = 120;
+const REVEAL_PAINT_SLOW_AFTER = 8 * 1024;
+
 const REASONING_LEVELS = ["default", "low", "medium", "high"] as const;
 const MONO_FONTS = ["commit", "jetbrains", "plex", "source-code", "system"] as const;
 
@@ -317,13 +337,19 @@ export class App {
   ) {}
 
   async init(): Promise<void> {
+    // One round trip for the whole settings table: startup used to pay one
+    // sequential IPC call per key (plus two keyring lookups that the Settings
+    // panel alone needs, now deferred to openSettings).
+    const settings = await this.backend.settingsAll();
+    const setting = (key: string): string | null => settings[key] ?? null;
+
     // The About-you fields feed the settings form, which buildDom creates.
-    this.profileName = (await this.backend.settingsGet("profile.name")) ?? "";
-    this.profileWork = (await this.backend.settingsGet("profile.what_you_do")) ?? "";
-    this.profileInstructions = (await this.backend.settingsGet("profile.instructions")) ?? "";
+    this.profileName = (setting("profile.name")) ?? "";
+    this.profileWork = (setting("profile.what_you_do")) ?? "";
+    this.profileInstructions = (setting("profile.instructions")) ?? "";
 
     // The body font is part of the first paint (buildDom picks it up).
-    const storedFont = await this.backend.settingsGet("appearance.mono_font");
+    const storedFont = setting("appearance.mono_font");
     this.monoFont = MONO_FONTS.includes(storedFont as (typeof MONO_FONTS)[number])
       ? (storedFont as string)
       : "commit";
@@ -341,21 +367,21 @@ export class App {
       if (version) this.store.set({ updateReady: version });
     });
 
-    this.pinned = (await this.backend.settingsGet("window.pin")) !== "false";
+    this.pinned = (setting("window.pin")) !== "false";
     this.applyPin(this.pinned);
 
-    const storedLightPalette = await this.backend.settingsGet("appearance.palette_light");
+    const storedLightPalette = setting("appearance.palette_light");
     this.paletteLight = LIGHT_PALETTES.some(([id]) => id === storedLightPalette)
       ? (storedLightPalette as string)
       : "paper";
-    const storedDarkPalette = await this.backend.settingsGet("appearance.palette_dark");
+    const storedDarkPalette = setting("appearance.palette_dark");
     this.paletteDark = DARK_PALETTES.some(([id]) => id === storedDarkPalette)
       ? (storedDarkPalette as string)
       : "noir";
     this.summonChord =
-      (await this.backend.settingsGet("window.summon_chord")) ?? "Alt+Shift+A";
+      (setting("window.summon_chord")) ?? "Alt+Shift+A";
 
-    const theme = (await this.backend.settingsGet("appearance.mode")) ?? "auto";
+    const theme = (setting("appearance.mode")) ?? "auto";
     this.store.set({ themeMode: theme });
     this.applyTheme(theme);
     if (typeof window.matchMedia === "function") {
@@ -365,53 +391,70 @@ export class App {
     }
 
     this.sidebarCollapsed =
-      (await this.backend.settingsGet("layout.sidebar_collapsed")) === "true";
+      (setting("layout.sidebar_collapsed")) === "true";
     this.applySidebarState();
 
-    const storedEffort = await this.backend.settingsGet("chat.reasoning_effort");
+    const storedEffort = setting("chat.reasoning_effort");
     const effort = REASONING_LEVELS.includes(storedEffort as (typeof REASONING_LEVELS)[number])
       ? (storedEffort as string)
       : "default";
     this.store.set({ reasoningEffort: effort });
 
-    const storedAffinity = Number(await this.backend.settingsGet("chat.affinity_minutes"));
+    const storedAffinity = Number(setting("chat.affinity_minutes"));
     this.affinityMinutes =
       Number.isFinite(storedAffinity) && storedAffinity >= 5 && storedAffinity <= 60
         ? storedAffinity
         : 15;
 
     const storedThreshold = Number(
-      await this.backend.settingsGet("chat.compact_threshold_tokens"),
+      setting("chat.compact_threshold_tokens"),
     );
     this.compactThresholdTokens =
       Number.isFinite(storedThreshold) && storedThreshold >= 32_000 && storedThreshold <= 2_000_000
         ? storedThreshold
         : 256_000;
-    this.compactEnabled = (await this.backend.settingsGet("chat.compact_enabled")) !== "false";
+    this.compactEnabled = (setting("chat.compact_enabled")) !== "false";
     this.autostartStatus = await this.backend.autostartGet();
     // buildDom ran before these loads, so paint the row now that the state is in.
     this.renderAutostart();
 
-    const storedAwareness = await this.backend.settingsGet("screen.awareness");
+    const storedAwareness = setting("screen.awareness");
     this.screenAwareness = ["off", "ask", "auto"].includes(storedAwareness ?? "")
       ? (storedAwareness as string)
       : "ask";
 
-    this.sttBaseUrl = (await this.backend.settingsGet("stt.base_url")) ?? "";
-    this.sttModel = (await this.backend.settingsGet("stt.model")) ?? "";
-    this.sttKeyStored = await this.backend.sttKeyHas();
-    this.micDevice = (await this.backend.settingsGet("stt.mic_device")) ?? "";
-    this.searchBackend = (await this.backend.settingsGet("search.backend")) ?? "off";
-    this.searxngUrl = (await this.backend.settingsGet("search.searxng_url")) ?? "";
-    this.searchKeyStored = ["brave", "tavily"].includes(this.searchBackend)
-      ? await this.backend.searchKeyHas(this.searchBackend)
-      : false;
+    this.sttBaseUrl = (setting("stt.base_url")) ?? "";
+    this.sttModel = (setting("stt.model")) ?? "";
+    this.micDevice = (setting("stt.mic_device")) ?? "";
+    this.searchBackend = (setting("search.backend")) ?? "off";
+    this.searxngUrl = (setting("search.searxng_url")) ?? "";
 
-    await this.refreshProviders();
-    await this.refreshSessions();
-    await this.refreshSkills();
+    // Independent refreshes run in parallel; the recent session depends on the
+    // session list, so it follows them.
+    await Promise.all([this.refreshProviders(), this.refreshSkills(), this.refreshSessions()]);
     await this.openMostRecentSession();
     this.render();
+  }
+
+  /** Credential presence only drives the Settings "Remove" buttons, so the two
+   * keyring lookups happen when Settings opens, not on the startup path. */
+  /** Bumped by any save/remove so an in-flight hint lookup cannot clobber a
+   * fresher credential state. */
+  private credentialHintsToken = 0;
+
+  private async refreshCredentialHints(): Promise<void> {
+    const token = ++this.credentialHintsToken;
+    const backend = this.searchBackend;
+    const [stt, search] = await Promise.all([
+      this.backend.sttKeyHas().catch(() => false),
+      ["brave", "tavily"].includes(backend)
+        ? this.backend.searchKeyHas(backend).catch(() => false)
+        : Promise.resolve(false),
+    ]);
+    if (token !== this.credentialHintsToken) return;
+    this.sttKeyStored = stt;
+    this.searchKeyStored = search;
+    this.syncSettingsInputs();
   }
 
   // --- DOM construction ---------------------------------------------------
@@ -2224,6 +2267,7 @@ export class App {
     try {
       await this.backend.sttKeySet("");
       this.sttKeyStored = false;
+      this.credentialHintsToken += 1;
       this.syncSettingsInputs();
       this.showNotice("Voice API key removed.");
     } catch (err) {
@@ -2334,8 +2378,10 @@ export class App {
     event.preventDefault();
     for (const file of files) {
       try {
-        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-        const list = await this.backend.attachmentsAddImage(bytes, this.pastedImageName(file));
+        const list = await this.backend.attachmentsAddImage(
+          await base64FromBlob(file),
+          this.pastedImageName(file),
+        );
         this.store.set({ attachments: list });
       } catch (err) {
         this.store.set({ error: String(err) });
@@ -2466,8 +2512,10 @@ export class App {
       return;
     }
     try {
-      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-      const text = await this.backend.transcribe(bytes, blob.type || "audio/webm");
+      const text = await this.backend.transcribe(
+        await base64FromBlob(blob),
+        blob.type || "audio/webm",
+      );
       if (!text.trim()) {
         this.showNotice("No speech detected.");
         return;
@@ -2566,6 +2614,8 @@ export class App {
       const target = this.streamBuffers.get(messageId) ?? "";
       const revealed = this.revealedCounts.get(messageId) ?? 0;
       const draining = this.pendingCompletions.has(messageId);
+      const paintGap =
+        target.length > REVEAL_PAINT_SLOW_AFTER ? REVEAL_PAINT_SLOW_MS : REVEAL_PAINT_FAST_MS;
       // A trailing directive marker ([[skill:…]] etc.) is not revealable: the
       // backend strips it when the stream settles, so it must never flash.
       const revealable = directiveHoldStart(target);
@@ -2573,7 +2623,7 @@ export class App {
       const now = performance.now();
       if (step === 0 && !draining) {
         // No answer backlog yet — but streamed thinking still needs painting.
-        if (this.reasoningBuffers.has(messageId) && now - this.lastRevealPaint >= 45) {
+        if (this.reasoningBuffers.has(messageId) && now - this.lastRevealPaint >= paintGap) {
           this.lastRevealPaint = now;
           this.flushStreamRender();
         }
@@ -2584,7 +2634,7 @@ export class App {
       this.revealedCounts.set(messageId, next);
 
       const finishedReveal = next >= revealable;
-      if (now - this.lastRevealPaint >= 45 || (draining && finishedReveal)) {
+      if (now - this.lastRevealPaint >= paintGap || (draining && finishedReveal)) {
         this.lastRevealPaint = now;
         this.flushStreamRender();
       }
@@ -3223,6 +3273,7 @@ export class App {
     void this.backend.windowExpand();
     // Re-sync from saved state so unsaved edits are discarded on reopen.
     this.syncSettingsInputs();
+    void this.refreshCredentialHints();
     this.clearSettingsDirty();
     void this.refreshMicDevices();
     this.selectSettingsTab(this.settingsTab);
@@ -3374,6 +3425,7 @@ export class App {
       void this.backend
         .sttKeySet(sttKey)
         .then(() => {
+          this.credentialHintsToken += 1;
           this.sttKeyStored = true;
           this.sttKeyInput.value = "";
           this.syncSettingsInputs();
@@ -3394,7 +3446,8 @@ export class App {
       void this.backend
         .searchKeySet(this.searchBackend, searchKey)
         .then(() => {
-          this.searchKeyStored = true;
+          this.credentialHintsToken += 1;
+      this.searchKeyStored = true;
           this.searchKeyInput.value = "";
           this.searchKeyRemove.hidden = false;
           this.searchKeyActions.hidden = false;
@@ -3410,6 +3463,7 @@ export class App {
   /// Whether the currently selected keyed backend has a stored key; drives the
   /// key row's placeholder and Remove button.
   private async refreshSearchKeyState(): Promise<void> {
+    this.credentialHintsToken += 1;
     const backend = this.searchBackendSelect.value;
     this.searchKeyStored = ["brave", "tavily"].includes(backend)
       ? await this.backend.searchKeyHas(backend)
@@ -3423,6 +3477,7 @@ export class App {
 
   private async removeSearchKey(): Promise<void> {
     this.searchKeyStored = false;
+    this.credentialHintsToken += 1;
     this.searchKeyRemove.hidden = true;
     this.searchKeyActions.hidden = true;
     void this.backend.searchKeySet(this.searchBackendSelect.value, "").catch(() => {});

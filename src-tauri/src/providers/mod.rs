@@ -195,14 +195,6 @@ async fn wait_for_cancel(cancel: Arc<AtomicBool>) {
     }
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|err| format!("could not create the HTTP client: {err}"))
-}
-
 /// Provider error bodies are echoed to the UI; elide embedded data URLs so a
 /// capture payload can never ride an error message (F4/F7 hygiene).
 pub fn redact_data_urls(text: &str) -> String {
@@ -279,7 +271,7 @@ pub fn parse_openai_sse(data: &str) -> OpenAiSse {
 /// GET {base_url}/models. Returns model ids, sorted for stable UI ordering.
 pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, String> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let response = http_client()?
+    let response = crate::http::api_client()?
         .get(url)
         .bearer_auth(api_key)
         .timeout(std::time::Duration::from_secs(30))
@@ -348,7 +340,7 @@ pub async fn stream_chat(
         body["reasoning_effort"] = serde_json::Value::String(effort.to_string());
     }
 
-    let send = http_client()?
+    let send = crate::http::api_client()?
         .post(url)
         .bearer_auth(api_key)
         .json(&body)

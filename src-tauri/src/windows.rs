@@ -273,11 +273,27 @@ pub fn main_visible(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// Hardware permissions are only ever granted to Alli's own origin. A page that
+/// somehow navigates the main webview elsewhere inherits the command surface,
+/// but never the microphone or the camera.
+fn permission_origin_allowed(uri: &str) -> bool {
+    let Ok(parsed) = tauri::Url::parse(uri) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("");
+    match parsed.scheme() {
+        "tauri" => host == "localhost",
+        "http" | "https" => {
+            host == "tauri.localhost" || (host == "localhost" && parsed.port() == Some(1420))
+        }
+        _ => false,
+    }
+}
+
 /// Answers WebView2's microphone/camera permission requests for our own
-/// window. WebView2's default prompt races `getUserMedia` (the first call can
+/// origin. WebView2's default prompt races `getUserMedia` (the first call can
 /// reject before the user answers), which reads as "access denied even though
-/// I allowed it". The app's own window is trusted local content, so it allows
-/// directly — the OS-level microphone privacy setting still applies.
+/// I allowed it". The OS-level microphone privacy setting still applies.
 ///
 /// Attaching can fail while the WebView2 controller is still starting, so the
 /// registration is retried off the main thread until it takes.
@@ -320,11 +336,13 @@ pub fn allow_capture_permissions(app: &AppHandle) {
                                         } else {
                                             uri.to_string().unwrap_or_default()
                                         };
+                                        let allowed_origin = permission_origin_allowed(&uri_text);
                                         eprintln!(
-                                            "alli: webview permission requested kind={:?} uri={uri_text}",
+                                            "alli: webview permission requested kind={:?} uri={uri_text} origin_ok={allowed_origin}",
                                             kind.0
                                         );
                                         if kind_ok
+                                            && allowed_origin
                                             && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
                                                 || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA)
                                         {
@@ -599,6 +617,23 @@ pub fn restore_geometry(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_permissions_are_limited_to_allis_own_origin() {
+        assert!(permission_origin_allowed("http://tauri.localhost/"));
+        assert!(permission_origin_allowed(
+            "https://tauri.localhost/index.html"
+        ));
+        assert!(permission_origin_allowed("tauri://localhost/"));
+        assert!(permission_origin_allowed("http://localhost:1420/"));
+        assert!(!permission_origin_allowed("https://evil.example/"));
+        assert!(!permission_origin_allowed(
+            "http://tauri.localhost.evil.example/"
+        ));
+        assert!(!permission_origin_allowed("http://localhost:9999/"));
+        assert!(!permission_origin_allowed("data:text/html,hi"));
+        assert!(!permission_origin_allowed(""));
+    }
 
     #[test]
     fn routes_geometry_keys_by_mode() {

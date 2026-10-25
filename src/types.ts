@@ -190,6 +190,8 @@ export type Unsubscribe = () => void;
 
 export interface Backend {
   settingsGet(key: string): Promise<string | null>;
+  /** The whole settings table in one round trip (startup batch). */
+  settingsAll(): Promise<Record<string, string>>;
   settingsSet(key: string, value: string): Promise<void>;
 
   providersList(): Promise<ProviderView[]>;
@@ -218,7 +220,7 @@ export interface Backend {
   skillsImport(request: SkillImportRequest): Promise<Skill>;
   skillsSetEnabled(id: string, enabled: boolean): Promise<void>;
   skillsDelete(id: string): Promise<void>;
-  transcribe(audio: number[], mime: string): Promise<string>;
+  transcribe(audioBase64: string, mime: string): Promise<string>;
   sttKeySet(key: string): Promise<void>;
   sttKeyHas(): Promise<boolean>;
   searchKeySet(backend: string, key: string): Promise<void>;
@@ -241,7 +243,7 @@ export interface Backend {
   /** Native multi-select picker; files are staged in Rust memory (R37). */
   attachmentsPick(): Promise<PickAttachments>;
   /** Stage one pasted image (bytes from the webview paste event). */
-  attachmentsAddImage(bytes: number[], name: string): Promise<AttachmentInfo[]>;
+  attachmentsAddImage(bytesBase64: string, name: string): Promise<AttachmentInfo[]>;
   /** Drop one pending attachment; resolves with the fresh set. */
   attachmentsRemove(id: string): Promise<AttachmentInfo[]>;
   /** The current pending set (re-sync after a reload or a send). */

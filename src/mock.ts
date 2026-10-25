@@ -279,6 +279,9 @@ export function createMockBackend(
     async settingsGet(key) {
       return settings.get(key) ?? null;
     },
+    async settingsAll() {
+      return Object.fromEntries(settings);
+    },
     async settingsSet(key, value) {
       settings.set(key, value);
     },
@@ -660,8 +663,8 @@ export function createMockBackend(
       }
       return { attachments: attachments.map((attachment) => ({ ...attachment })), skipped };
     },
-    async attachmentsAddImage(bytes, name) {
-      if (bytes.length === 0) throw new Error("the pasted image was empty");
+    async attachmentsAddImage(bytesBase64, name) {
+      if (bytesBase64.length === 0) throw new Error("the pasted image was empty");
       if (attachments.length >= 3) throw new Error("up to 3 attachments per message");
       attachments.push({
         id: id("attach"),

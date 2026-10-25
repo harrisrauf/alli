@@ -15,48 +15,61 @@ pub async fn fetch_text(url: &str, max_bytes: usize) -> Result<String, String> {
     fetch_text_with_timeout(url, max_bytes, Duration::from_secs(20)).await
 }
 
+const MAX_REDIRECTS: usize = 5;
+
 async fn fetch_text_with_timeout(
     url: &str,
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<String, String> {
-    let response = client(timeout)?
-        .get(url)
-        .header(
-            "Accept",
-            "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5",
-        )
-        .send()
-        .await
-        .map_err(|err| format!("could not reach the URL: {err}"))?;
+    let mut current = reqwest::Url::parse(url).map_err(|_| "enter a valid URL".to_string())?;
+    for _hop in 0..=MAX_REDIRECTS {
+        // Every hop is checked: an open redirect must not become a way into
+        // this machine's own services (the block is then sent to the provider).
+        crate::http::ensure_public_url(&current).await?;
+        let response = crate::http::reader_client()?
+            .get(current.clone())
+            .timeout(timeout)
+            .header(
+                "Accept",
+                "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5",
+            )
+            .send()
+            .await
+            .map_err(|err| format!("could not reach the URL: {err}"))?;
 
-    if !response.status().is_success() {
-        return Err(format!("the URL answered with HTTP {}", response.status()));
-    }
-
-    let mut body = Vec::new();
-    let mut stream = response.bytes_stream();
-    use futures_util::StreamExt;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|err| format!("the download failed: {err}"))?;
-        if body.len() + chunk.len() > max_bytes {
-            return Err(format!(
-                "the content is larger than {} KB",
-                max_bytes / 1024
-            ));
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| "the redirect had no location".to_string())?;
+            current = current
+                .join(location)
+                .map_err(|_| "the redirect target is not a valid URL".to_string())?;
+            continue;
         }
-        body.extend_from_slice(&chunk);
-    }
-    String::from_utf8(body).map_err(|_| "the content is not UTF-8 text".to_string())
-}
 
-fn client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .user_agent(USER_AGENT)
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
-        .map_err(|err| err.to_string())
+        if !response.status().is_success() {
+            return Err(format!("the URL answered with HTTP {}", response.status()));
+        }
+
+        let mut body = Vec::new();
+        let mut stream = response.bytes_stream();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|err| format!("the download failed: {err}"))?;
+            if body.len() + chunk.len() > max_bytes {
+                return Err(format!(
+                    "the content is larger than {} KB",
+                    max_bytes / 1024
+                ));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        return String::from_utf8(body).map_err(|_| "the content is not UTF-8 text".to_string());
+    }
+    Err("the URL redirected too many times".into())
 }
 
 /// Suffixes that look domain-ish but are usually file names — scheme-less
@@ -347,6 +360,7 @@ mod tests {
 
     #[tokio::test]
     async fn collect_blocks_frames_content_and_reports_failures() {
+        crate::http::set_allow_local_fetch(true);
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/page"))
@@ -392,6 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_pages_are_rejected() {
+        crate::http::set_allow_local_fetch(true);
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/big"))

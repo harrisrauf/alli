@@ -51,7 +51,7 @@ function buildMarked(highlight: boolean): Marked {
       link({ href, title, tokens }) {
         const text = this.parser.parseInline(tokens);
         const safeTitle = title ? ` title="${escapeHtml(title)}"` : "";
-        return `<a href="${href}"${safeTitle} target="_blank" rel="noopener noreferrer">${text}</a>`;
+        return `<a href="${escapeHtml(href)}"${safeTitle} target="_blank" rel="noopener noreferrer">${text}</a>`;
       },
     },
   });
@@ -68,7 +68,7 @@ const markedPlain = buildMarked(false);
  * (plain) path deliberately does NOT use this cache: its monotonically growing
  * partials would evict every stable entry, so it gets a one-slot memo instead. */
 const CACHE_LIMIT = 256;
-const CACHE_CHAR_BUDGET = 12 * 1024 * 1024;
+const CACHE_CHAR_BUDGET = 6 * 1024 * 1024;
 const MAX_CACHED_CONTENT = 256 * 1024;
 const renderCache = new Map<string, string>();
 let cachedChars = 0;

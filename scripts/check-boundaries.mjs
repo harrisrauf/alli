@@ -22,12 +22,19 @@ const checks = [
     hint: "API keys live only in src-tauri/src/secrets (Windows Credential Manager).",
   },
   {
-    name: "F7 egress: reqwest used outside src-tauri/src/providers|search|reader",
+    name: "F7 egress: reqwest used outside src-tauri/src/providers|search|reader|http",
     roots: ["src-tauri/src"],
     include: (p) => p.endsWith(".rs"),
-    allow: (p) => ["providers", "search", "reader"].some((m) => p.includes(`\\${m}\\`) || p.includes(`/${m}/`)) || p.endsWith("\\reader.rs") || p.endsWith("/reader.rs"),
+    allow: (p) =>
+      ["providers", "search", "reader"].some(
+        (m) => p.includes(`\\${m}\\`) || p.includes(`/${m}/`),
+      ) ||
+      p.endsWith("\\reader.rs") ||
+      p.endsWith("/reader.rs") ||
+      p.endsWith("\\http.rs") ||
+      p.endsWith("/http.rs"),
     regex: /\breqwest\b/,
-    hint: "All outbound HTTP goes through the providers/search/reader modules.",
+    hint: "Outbound requests live in providers/search/reader; http.rs only builds the shared clients.",
   },
   {
     name: "F5 hook: process spawning anywhere in Rust",

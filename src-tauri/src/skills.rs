@@ -385,6 +385,7 @@ mod tests {
 
     #[tokio::test]
     async fn url_import_falls_back_past_html_candidates() {
+        crate::http::set_allow_local_fetch(true);
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 

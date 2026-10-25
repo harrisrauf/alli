@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const DEFAULT_TITLE: &str = "New chat";
+/// A single message is user prose; anything past this is a paste accident or a
+/// hostile payload, not a question.
+const MAX_MESSAGE_CHARS: usize = 200_000;
 
 #[derive(Serialize)]
 pub struct ProviderView {
@@ -39,12 +42,27 @@ pub fn settings_get(state: tauri::State<AppState>, key: String) -> Result<Option
     state.db.get_setting(&key).map_err(|err| err.to_string())
 }
 
+/// The startup batch: every setting in one IPC round trip.
+#[tauri::command]
+pub fn settings_all(state: tauri::State<AppState>) -> Result<BTreeMap<String, String>, String> {
+    state.db.all_settings().map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 pub fn settings_set(
     state: tauri::State<AppState>,
     key: String,
     value: String,
 ) -> Result<(), String> {
+    // The renderer may write interface state, but egress targets have rules:
+    // provider endpoints change only through the provider form (one seam), and
+    // endpoint URLs must be https (plain http only for this machine).
+    if key.starts_with("provider.") {
+        return Err("provider settings are managed through the provider form".into());
+    }
+    if matches!(key.as_str(), "stt.base_url" | "search.searxng_url") && !value.trim().is_empty() {
+        crate::http::validate_endpoint(&value)?;
+    }
     state
         .db
         .set_setting(&key, &value)
@@ -425,22 +443,43 @@ pub fn capture_pending_info(state: tauri::State<AppState>) -> Option<CaptureInfo
 
 /// Transcribes one recording through the configured OpenAI-compatible STT
 /// endpoint. The audio exists only for this call; the key is read from the
-/// credential store at call time (F1).
+/// credential store at call time (F1). The payload arrives base64-encoded so
+/// a recording does not serialize as a JSON number array (roughly a quarter
+/// of the bytes of the array form).
 #[tauri::command]
 pub async fn transcribe(
     state: tauri::State<'_, AppState>,
-    audio: Vec<u8>,
+    audio_base64: String,
     mime: String,
 ) -> Result<String, String> {
     const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
+    let audio = decode_base64_capped(&audio_base64, MAX_AUDIO_BYTES, "the recording")?;
     if audio.is_empty() {
         return Err("the recording was empty".into());
     }
-    if audio.len() > MAX_AUDIO_BYTES {
-        return Err("the recording is too large (10 MB limit)".into());
-    }
     let target = crate::providers::stt::resolve_target(&state.db)?;
     crate::providers::stt::transcribe(&target, audio, &mime, "voice.webm").await
+}
+
+/// Base64 payloads arrive from the webview; decode with a hard byte cap before
+/// allocating anything near the claimed size.
+fn decode_base64_capped(input: &str, max_bytes: usize, label: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    // 4 base64 chars carry 3 bytes; reject absurd payloads before decoding.
+    let max_encoded = max_bytes
+        .saturating_mul(4)
+        .saturating_div(3)
+        .saturating_add(8);
+    if input.len() > max_encoded {
+        return Err(format!("{label} is too large"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(input)
+        .map_err(|_| format!("{label} could not be decoded"))?;
+    if bytes.len() > max_bytes {
+        return Err(format!("{label} is too large"));
+    }
+    Ok(bytes)
 }
 
 /// Stores (or clears) the optional STT API key in the OS credential store.
@@ -522,6 +561,7 @@ pub fn provider_upsert(
     if base_url.is_empty() {
         return Err("base URL is required".into());
     }
+    crate::http::validate_endpoint(&base_url)?;
 
     let db = &state.db;
     db.set_setting(&provider_setting(id, "label"), label.trim())
@@ -681,6 +721,9 @@ pub fn messages_list(
     session_id: String,
     limit: Option<usize>,
 ) -> Result<MessagePage, String> {
+    // A page larger than this is never useful and would let a bad caller make
+    // the database materialize an unbounded result set.
+    let limit = limit.map(|value| value.clamp(1, 500));
     let (messages, has_more) = match limit {
         Some(limit) => state
             .db
@@ -769,9 +812,10 @@ pub fn skills_list(state: tauri::State<AppState>) -> Result<Vec<Skill>, String> 
     state.db.list_skills().map_err(|err| err.to_string())
 }
 
-/// Imports a skill from pasted text, a folder (native picker when no path is
-/// given), or a repo URL. `scripts/`, `assets/`, and `references/` are
-/// stripped at import by construction — only the SKILL.md text is read (R25).
+/// Imports a skill from pasted text, a folder chosen in the native picker, or a
+/// repo URL. `scripts/`, `assets/`, and `references/` are stripped at import by
+/// construction — only the SKILL.md text is read (R25). The folder path comes
+/// from the OS picker only: IPC cannot name an arbitrary directory to read.
 #[tauri::command]
 pub async fn skills_import(
     app: tauri::AppHandle,
@@ -783,21 +827,16 @@ pub async fn skills_import(
     let skill = match request.kind.as_str() {
         "paste" => crate::skills::build_import("paste", &request.value)?,
         "folder" => {
-            let path = if request.value.trim().is_empty() {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                app.dialog().file().pick_folder(move |folder| {
-                    let _ = tx.send(folder);
-                });
-                let picked = rx
-                    .await
-                    .map_err(|err| err.to_string())?
-                    .and_then(|folder| folder.into_path().ok());
-                let Some(path) = picked else {
-                    return Err("no folder was chosen".into());
-                };
-                path
-            } else {
-                std::path::PathBuf::from(request.value.trim())
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.dialog().file().pick_folder(move |folder| {
+                let _ = tx.send(folder);
+            });
+            let picked = rx
+                .await
+                .map_err(|err| err.to_string())?
+                .and_then(|folder| folder.into_path().ok());
+            let Some(path) = picked else {
+                return Err("no folder was chosen".into());
             };
             let text = crate::skills::read_skill_folder(&path)?;
             crate::skills::build_import("folder", &text)?
@@ -929,9 +968,14 @@ pub async fn attachments_pick(
 #[tauri::command]
 pub fn attachments_add_image(
     state: tauri::State<AppState>,
-    bytes: Vec<u8>,
+    bytes_base64: String,
     name: String,
 ) -> Result<Vec<crate::attachments::AttachmentInfo>, String> {
+    let bytes = decode_base64_capped(
+        &bytes_base64,
+        crate::attachments::MAX_IMAGE_BYTES + 64,
+        "the pasted image",
+    )?;
     if bytes.is_empty() {
         return Err("the pasted image was empty".into());
     }
@@ -961,6 +1005,9 @@ pub async fn message_send(
     text: String,
     skill_id: Option<String>,
 ) -> Result<Message, String> {
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err("the message is too long".into());
+    }
     // User-shared links are fetched before the turn starts so the model can
     // actually read the page (R26); content is framed as untrusted data (F3)
     // and never touches the database.
@@ -984,5 +1031,36 @@ pub fn message_edit_resubmit(
     message_id: String,
     text: String,
 ) -> Result<Message, String> {
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err("the message is too long".into());
+    }
     chat::edit_resubmit(&app, &message_id, &text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_base64_capped;
+    use base64::Engine as _;
+
+    #[test]
+    fn base64_payloads_decode_and_respect_the_cap() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3, 4]);
+        assert_eq!(
+            decode_base64_capped(&encoded, 4, "test").unwrap(),
+            vec![1, 2, 3, 4]
+        );
+        assert!(decode_base64_capped(&encoded, 3, "test").is_err());
+    }
+
+    #[test]
+    fn oversized_encodings_are_refused_before_decoding() {
+        let encoded = "A".repeat(10_000);
+        let error = decode_base64_capped(&encoded, 16, "test").unwrap_err();
+        assert!(error.contains("too large"));
+    }
+
+    #[test]
+    fn invalid_encodings_are_refused() {
+        assert!(decode_base64_capped("not base64!!", 64, "test").is_err());
+    }
 }
