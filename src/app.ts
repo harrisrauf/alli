@@ -226,6 +226,10 @@ export class App {
   private noticeTimer: number | null = null;
   private captureChips: Array<{ root: HTMLElement; label: HTMLElement }> = [];
   private captureAskBars: HTMLElement[] = [];
+  /** The effective default target. A fresh chat (no session yet) sends with
+   * these, so the model chip must show the same instead of "No model". */
+  private defaultProviderId = "";
+  private defaultModelId = "";
   /** One chips container per composer (compact + expanded), rebuilt from the
    * store; content lives in Rust memory (R37). */
   private attachChipContainers: HTMLElement[] = [];
@@ -347,6 +351,8 @@ export class App {
     this.profileName = (setting("profile.name")) ?? "";
     this.profileWork = (setting("profile.what_you_do")) ?? "";
     this.profileInstructions = (setting("profile.instructions")) ?? "";
+    this.defaultProviderId = setting("default.provider_id") ?? "";
+    this.defaultModelId = setting("default.model_id") ?? "";
 
     // The body font is part of the first paint (buildDom picks it up).
     const storedFont = setting("appearance.mono_font");
@@ -1139,13 +1145,17 @@ export class App {
     keyInput.placeholder = "API key (stored in Windows Credential Manager)";
     keyInput.classList.add("provider-key-full");
 
-    preset.addEventListener("change", () => {
+    const applyPreset = (): void => {
       const found = PROVIDER_PRESETS.find((p) => p.id === preset.value);
       if (!found) return;
       idInput.value = found.id === "custom" ? "" : found.id;
       labelInput.value = found.id === "custom" ? "" : found.label;
       urlInput.value = found.baseUrl;
-    });
+    };
+    preset.addEventListener("change", applyPreset);
+    // The select starts on the first preset; fill the form immediately so the
+    // first visit shows real values instead of empty fields.
+    applyPreset();
 
     const submit = el("button", "primary-button", "provider-save");
     submit.type = "submit";
@@ -3112,8 +3122,8 @@ export class App {
     list.replaceChildren();
     const { providers, sessions, currentSessionId } = this.store.get();
     const session = sessions.find((s) => s.id === currentSessionId);
-    const currentProvider = session?.provider_id ?? null;
-    const currentModel = session?.model_id ?? null;
+    const currentProvider = session?.provider_id ?? (this.defaultProviderId || null);
+    const currentModel = session?.model_id ?? (this.defaultModelId || null);
 
     if (providers.length === 0) {
       // First run: never a dead-end overlay — send the user to settings.
@@ -3258,6 +3268,10 @@ export class App {
       this.store.set({ currentSessionId: sessionId });
     }
     await this.backend.sessionSetModel(sessionId, providerId, modelId);
+    // The backend also stores these as the defaults; keep the chip honest for
+    // the next fresh chat without a round trip.
+    this.defaultProviderId = providerId;
+    this.defaultModelId = modelId;
     this.closeModelMenu();
     await this.refreshSessions();
     this.render();
@@ -3742,9 +3756,10 @@ export class App {
   private render(): void {
     const state = this.store.get();
 
-    // Model chip label.
+    // Model chip label. A fresh chat has no session yet; it will send with the
+    // stored default target, so show that rather than "No model".
     const session = state.sessions.find((s) => s.id === state.currentSessionId);
-    const label = session?.model_id ?? "No model";
+    const label = session?.model_id ?? (this.defaultModelId || "No model");
     for (const chip of this.modelChips) {
       chip.textContent = label;
     }

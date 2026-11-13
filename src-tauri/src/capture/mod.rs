@@ -440,7 +440,9 @@ fn window_alive(hwnd_value: isize) -> bool {
 /// crawl, so it is written for indexed writes instead.
 fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; bgra.len()];
-    for (pixel, target) in bgra.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    let (pixels, _) = bgra.as_chunks::<4>();
+    let (targets, _) = out.as_chunks_mut::<4>();
+    for (pixel, target) in pixels.iter().zip(targets) {
         target[0] = pixel[2];
         target[1] = pixel[1];
         target[2] = pixel[0];
@@ -1018,7 +1020,7 @@ mod tests {
     fn png_refine_preview_is_lossless_and_capped() {
         let (width, height) = (800u32, 400u32);
         let mut bgra = vec![0u8; (width as usize) * (height as usize) * 4];
-        for (index, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+        for (index, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (index as u32) % width;
             pixel[0] = 200; // blue (constant)
             pixel[1] = 40; // green (constant)
@@ -1058,7 +1060,7 @@ mod tests {
         }
         let start = std::time::Instant::now();
         let mut rgba = Vec::with_capacity(bgra.len());
-        for pixel in bgra.chunks_exact(4) {
+        for pixel in bgra.as_chunks::<4>().0 {
             rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
         }
         eprintln!(

@@ -188,6 +188,25 @@ describe("app", () => {
     await waitFor(() => card.hidden);
   });
 
+  it("prefills the provider form from the first preset on open", async () => {
+    const { root } = await mount();
+    const id = root.querySelector<HTMLInputElement>('[data-testid="provider-id"]')!;
+    const label = root.querySelector<HTMLInputElement>('[data-testid="provider-label"]')!;
+    const url = root.querySelector<HTMLInputElement>('[data-testid="provider-url"]')!;
+    expect(id.value).toBe("commandcode");
+    expect(label.value).toBe("Command Code");
+    expect(url.value).toBe("https://api.commandcode.ai/provider/v1");
+  });
+
+  it("shows the default model in a fresh chat instead of No model", async () => {
+    const backend = createMockBackend();
+    await backend.settingsSet("default.provider_id", "commandcode");
+    await backend.settingsSet("default.model_id", "mock-model-flash");
+    const { root } = await mountWith(backend);
+    const chip = root.querySelector<HTMLElement>('[data-testid="expanded-model"]')!;
+    expect(chip.textContent).toBe("mock-model-flash");
+  });
+
   it("creates a session, streams a reply, and renders it", async () => {
     const { root } = await mount();
 
