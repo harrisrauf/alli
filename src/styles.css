@@ -1,7 +1,7 @@
 /* Bundled body fonts, all SIL OFL 1.1 (see assets/fonts/*.LICENSE.txt).
  * The body font is selectable in Settings -> Advanced -> Body font;
- * `data-mono` on <html> switches the stack. Latin subsets only — missing
- * glyphs fall through to the system monospace stack. */
+ * `data-mono` on <html> switches the stack. Latin subsets only - missing
+ * glyphs fall through to the system stack (monospace or sans, per choice). */
 @font-face {
   font-family: "Commit Mono";
   src: url("./assets/fonts/commit-mono-400.woff2") format("woff2");
@@ -46,6 +46,38 @@
   font-family: "Source Code Pro";
   src: url("./assets/fonts/source-code-pro.woff2") format("woff2");
   font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/fonts/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./assets/fonts/ibm-plex-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./assets/fonts/ibm-plex-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Sans 3";
+  src: url("./assets/fonts/source-sans-3-var.woff2") format("woff2");
+  font-weight: 200 900;
   font-style: normal;
   font-display: swap;
 }
@@ -115,6 +147,22 @@ textarea {
 
 :root[data-mono="system"] {
   --font-ui: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+:root[data-mono="inter"] {
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-mono="plex-sans"] {
+  --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-mono="source-sans"] {
+  --font-ui: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+}
+
+:root[data-mono="system-sans"] {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
 /* --- palettes (R28) ---------------------------------------------------

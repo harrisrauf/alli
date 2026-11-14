@@ -2257,6 +2257,18 @@ describe("app", () => {
       expect(await backend.settingsGet("appearance.mono_font")).toBe("jetbrains");
     });
 
+    // Sans-serif options live in their own group and apply the same way.
+    expect([...select.querySelectorAll("optgroup")].map((group) => group.label)).toEqual([
+      "Monospace",
+      "Sans serif",
+    ]);
+    select.value = "inter";
+    select.dispatchEvent(new Event("change"));
+    expect(document.documentElement.dataset.mono).toBe("inter");
+    await vi.waitFor(async () => {
+      expect(await backend.settingsGet("appearance.mono_font")).toBe("inter");
+    });
+
     // Restore the shared document state for later tests.
     document.documentElement.dataset.mono = "commit";
   });

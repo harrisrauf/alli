@@ -150,7 +150,17 @@ const REVEAL_PAINT_SLOW_MS = 120;
 const REVEAL_PAINT_SLOW_AFTER = 8 * 1024;
 
 const REASONING_LEVELS = ["default", "low", "medium", "high"] as const;
-const MONO_FONTS = ["commit", "jetbrains", "plex", "source-code", "system"] as const;
+const BODY_FONTS = [
+  "commit",
+  "jetbrains",
+  "plex",
+  "source-code",
+  "system",
+  "inter",
+  "plex-sans",
+  "source-sans",
+  "system-sans",
+] as const;
 
 /** Palette matrix (R28): three light and three dark palettes; the theme mode
  * resolves which set the Palette selector offers. Gold exists only in the
@@ -356,7 +366,7 @@ export class App {
 
     // The body font is part of the first paint (buildDom picks it up).
     const storedFont = setting("appearance.mono_font");
-    this.monoFont = MONO_FONTS.includes(storedFont as (typeof MONO_FONTS)[number])
+    this.monoFont = BODY_FONTS.includes(storedFont as (typeof BODY_FONTS)[number])
       ? (storedFont as string)
       : "commit";
     this.applyMonoFont(this.monoFont);
@@ -1333,23 +1343,42 @@ export class App {
     const fontLabel = el("span");
     fontLabel.textContent = "Body font";
     const fontSelect = el("select", "", "mono-font");
-    const fontOptions: Array<[string, string]> = [
-      ["commit", "Commit Mono"],
-      ["jetbrains", "JetBrains Mono"],
-      ["plex", "IBM Plex Mono"],
-      ["source-code", "Source Code Pro"],
-      ["system", "System mono"],
+    const fontGroups: Array<[string, Array<[string, string]>]> = [
+      [
+        "Monospace",
+        [
+          ["commit", "Commit Mono"],
+          ["jetbrains", "JetBrains Mono"],
+          ["plex", "IBM Plex Mono"],
+          ["source-code", "Source Code Pro"],
+          ["system", "System mono"],
+        ],
+      ],
+      [
+        "Sans serif",
+        [
+          ["inter", "Inter"],
+          ["plex-sans", "IBM Plex Sans"],
+          ["source-sans", "Source Sans 3"],
+          ["system-sans", "System sans"],
+        ],
+      ],
     ];
-    for (const [value, label] of fontOptions) {
-      const option = el("option");
-      option.value = value;
-      option.textContent = label;
-      fontSelect.append(option);
+    for (const [groupLabel, options] of fontGroups) {
+      const group = document.createElement("optgroup");
+      group.label = groupLabel;
+      for (const [value, label] of options) {
+        const option = el("option");
+        option.value = value;
+        option.textContent = label;
+        group.append(option);
+      }
+      fontSelect.append(group);
     }
     fontSelect.value = this.monoFont;
     fontSelect.addEventListener("change", () => {
       // Instant (like the theme buttons) so fonts can be compared side by side.
-      if (!MONO_FONTS.includes(fontSelect.value as (typeof MONO_FONTS)[number])) return;
+      if (!BODY_FONTS.includes(fontSelect.value as (typeof BODY_FONTS)[number])) return;
       this.monoFont = fontSelect.value;
       this.applyMonoFont(this.monoFont);
       void this.backend.settingsSet("appearance.mono_font", this.monoFont);
