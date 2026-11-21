@@ -308,7 +308,6 @@ export class App {
   private finishedStreams = new Set<string>();
   private revealFrame: number | null = null;
   private lastRevealPaint = 0;
-  private followFrame: number | null = null;
   private lastProgrammaticScrollTop = -1;
   private renderedMessages: Message[] | null = null;
   private renderedStreamingId: string | null = null;
@@ -2128,15 +2127,12 @@ export class App {
     this.streamBuffers.set(messageId, buffer);
 
     if (!this.contentStarted && text.length > 0) {
-      // The answer has begun: the thinking header settles and the view follows
-      // the reply as it renders — unless the user scrolled away first.
+      // The answer has begun: settle the thinking header. The viewport stays
+      // exactly where the reader left it; the jump affordance appears once the
+      // live edge drops below the fold.
       this.contentStarted = true;
       this.markThinkingDone(messageId);
-      if (this.userScrolledAway) {
-        this.updateJumpButton();
-      } else {
-        this.scrollActiveToBottom();
-      }
+      this.updateJumpButton();
     }
     this.ensureRevealLoop();
   }
@@ -2205,10 +2201,14 @@ export class App {
   }
 
   private updateJumpButton(): void {
+    const active = this.expandedMessages.offsetParent
+      ? this.expandedMessages
+      : this.compactMessages;
+    const belowFold = active.scrollHeight - active.scrollTop - active.clientHeight > 120;
     const show = shouldOfferJump(
       this.streamingId !== null,
       this.contentStarted,
-      this.userScrolledAway,
+      this.userScrolledAway || belowFold,
     );
     this.compactJump.hidden = !show;
     this.expandedJump.hidden = !show;
@@ -2221,29 +2221,6 @@ export class App {
     this.lastProgrammaticScrollTop = active.scrollTop;
     this.userScrolledAway = false;
     this.updateJumpButton();
-  }
-
-  /** Eases the transcript toward the bottom while a stream paints, so the
-   * newest text slides in instead of stepping. Rests at the bottom until the
-   * next paint, and never moves when the user is reading elsewhere. */
-  private ensureFollowLoop(): void {
-    if (this.followFrame !== null) return;
-    const step = (): void => {
-      this.followFrame = null;
-      if (!this.streamingId) return;
-      const active = this.expandedMessages.offsetParent
-        ? this.expandedMessages
-        : this.compactMessages;
-      const target = active.scrollHeight - active.clientHeight;
-      const delta = target - active.scrollTop;
-      // The user is reading above the live edge — hands off entirely.
-      if (delta > 120) return;
-      if (delta <= 0.5) return;
-      active.scrollTop = Math.min(target, active.scrollTop + Math.max(delta * 0.22, 0.6));
-      this.lastProgrammaticScrollTop = active.scrollTop;
-      this.followFrame = requestAnimationFrame(step);
-    };
-    this.followFrame = requestAnimationFrame(step);
   }
 
   /** A compact↔expanded switch reroutes the transcript: carry the reading
@@ -2719,8 +2696,9 @@ export class App {
       node.closest<HTMLElement>(".msg")?.classList.toggle("pending", visible.length === 0);
     }
 
-    // Follow the stream: the newest text slides in as it renders.
-    this.ensureFollowLoop();
+    // Keep the jump affordance honest as the reply grows; the viewport
+    // deliberately does not follow the live edge.
+    this.updateJumpButton();
   }
 
   /** Non-fatal chat notices: a failure message goes to the error bar; a reload

@@ -219,6 +219,31 @@ describe("app", () => {
     expect(root.textContent).toContain("hello there");
   });
 
+  it("does not move the transcript while a reply streams", async () => {
+    const { root, app } = await mount();
+    root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
+    await waitFor(() => root.querySelectorAll('[data-testid^="library-item-"]').length > 0);
+
+    // jsdom has no layout: give the compact transcript real metrics
+    // (600 px of content in a 300 px viewport, scrolled to the bottom).
+    const surface = root.querySelector<HTMLElement>('[data-testid="compact-messages"]')!;
+    let scrollHeight = 600;
+    Object.defineProperty(surface, "scrollHeight", { get: () => scrollHeight, configurable: true });
+    Object.defineProperty(surface, "clientHeight", { get: () => 300, configurable: true });
+    surface.scrollTop = 300;
+
+    submitComposer(root, "stream please");
+    await waitFor(() => app.store.get().streamingMessageId !== null);
+    const anchoredAt = surface.scrollTop;
+
+    // New text lands below the fold. The reader stays put; the jump affordance
+    // is what announces the live edge now.
+    scrollHeight = 2000;
+    const jump = root.querySelector<HTMLElement>('[data-testid="compact-jump"]')!;
+    await waitFor(() => !jump.hidden);
+    expect(surface.scrollTop).toBe(anchoredAt);
+  });
+
   it("streams into the conversation while showing the stop affordance", async () => {
     const { root } = await mount();
     root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();

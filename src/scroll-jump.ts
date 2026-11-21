@@ -1,10 +1,11 @@
 /** The floating jump affordance appears only while a reply is actively
- * streaming answer content and the user has scrolled away from it — never
- * while only the model's thinking is streaming. */
+ * streaming answer content and the live edge is out of view: below the fold,
+ * or above it after the reader scrolled back. Never while only the model's
+ * thinking is streaming. */
 export function shouldOfferJump(
   streaming: boolean,
   contentStarted: boolean,
-  userAway: boolean,
+  awayFromLiveEdge: boolean,
 ): boolean {
-  return streaming && contentStarted && userAway;
+  return streaming && contentStarted && awayFromLiveEdge;
 }

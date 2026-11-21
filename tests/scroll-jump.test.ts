@@ -10,11 +10,11 @@ describe("jump affordance", () => {
     expect(shouldOfferJump(true, false, true)).toBe(false);
   });
 
-  it("stays hidden while the user is following the reply", () => {
+  it("stays hidden while the live edge is in view", () => {
     expect(shouldOfferJump(true, true, false)).toBe(false);
   });
 
-  it("shows once answer content streams and the user scrolled away", () => {
+  it("shows once answer content streams and the live edge is out of view", () => {
     expect(shouldOfferJump(true, true, true)).toBe(true);
   });
 });
