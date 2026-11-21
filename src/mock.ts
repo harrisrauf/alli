@@ -14,6 +14,7 @@ import type {
   ModelInfo,
   ProviderView,
   SearchHit,
+  SearchStateEvent,
   SelectionPrefill,
   Session,
   Skill,
@@ -53,6 +54,7 @@ const snippingShowListeners = listeners<SnippingInfo>();
 const summonListeners = listeners<void>();
 const windowHiddenListeners = listeners<void>();
 const windowShownListeners = listeners<void>();
+const searchStateListeners = listeners<SearchStateEvent>();
 const trayNewChatListeners = listeners<void>();
 const conflictListeners = listeners<HotkeyConflict>();
 
@@ -69,6 +71,11 @@ export function emitMockWindowHidden(): void {
 /** Test hook: fires the hidden → visible transition (session affinity). */
 export function emitMockWindowShown(): void {
   windowShownListeners.emit();
+}
+
+/** Test hook: fires live search progress for the transcript card. */
+export function emitMockSearchState(payload: SearchStateEvent): void {
+  searchStateListeners.emit(payload);
 }
 
 /** Test hook: fires a stream error (used for stale/foreign-session scoping). */
@@ -702,6 +709,9 @@ export function createMockBackend(
     },
     onWindowShown(cb) {
       return windowShownListeners.add(() => cb());
+    },
+    onSearchState(cb) {
+      return searchStateListeners.add((payload) => cb(payload));
     },
     onTrayNewChat(cb) {
       return trayNewChatListeners.add(() => cb());

@@ -96,6 +96,7 @@ mod tests {
             source: "text".into(),
             reasoning: String::new(),
             interrupted: false,
+            sources: None,
         }
     }
 

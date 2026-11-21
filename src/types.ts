@@ -34,6 +34,8 @@ export interface Message {
   reasoning: string;
   /** True when the user stopped this assistant reply mid-stream. */
   interrupted: boolean;
+  /** Search markers carry the pages the turn read. */
+  sources?: SearchSource[] | null;
 }
 
 export interface SearchHit {
@@ -79,6 +81,24 @@ export interface StreamReplace {
  * text means nothing was selected. */
 export interface SelectionPrefill {
   text: string;
+}
+
+/** One page a search turn read, rendered on the search card. */
+export interface SearchSource {
+  title: string;
+  url: string;
+  host: string;
+  /** Data URL for the site's own favicon; absent falls back to a letter tile. */
+  favicon?: string | null;
+}
+
+/** Live search progress for the transcript card. */
+export interface SearchStateEvent {
+  session_id: string;
+  message_id: string;
+  phase: "searching" | "sources" | "failed";
+  query: string;
+  sources: SearchSource[];
 }
 
 /** An update finished downloading and verifying (R29): the UI offers a
@@ -261,6 +281,8 @@ export interface Backend {
   onWindowHidden(cb: () => void): Unsubscribe;
   /** The window became visible (hidden → visible transition). */
   onWindowShown(cb: () => void): Unsubscribe;
+  /** Live search progress for the transcript card. */
+  onSearchState(cb: (payload: SearchStateEvent) => void): Unsubscribe;
   onTrayNewChat(cb: () => void): Unsubscribe;
   onHotkeyConflict(cb: (payload: HotkeyConflict) => void): Unsubscribe;
   onStreamDelta(cb: (payload: StreamDelta) => void): Unsubscribe;

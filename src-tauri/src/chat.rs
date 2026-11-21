@@ -366,6 +366,7 @@ async fn compact_session(
         source: "compaction".into(),
         reasoning: String::new(),
         interrupted: false,
+        sources: None,
     };
     db.insert_message(&marker).map_err(|err| err.to_string())?;
 
@@ -427,6 +428,7 @@ pub fn send_message(
         },
         reasoning: String::new(),
         interrupted: false,
+        sources: None,
     };
     db.insert_message(&user).map_err(|err| err.to_string())?;
     db.touch_session(session_id, now)
@@ -615,6 +617,7 @@ pub fn start_generation_with(
         source: "text".into(),
         reasoning: String::new(),
         interrupted: false,
+        sources: None,
     };
     db.insert_message(&assistant)
         .map_err(|err| err.to_string())?;
@@ -629,6 +632,7 @@ pub fn start_generation_with(
             &assistant.id,
             "file_marker",
             &attachments_marker_label(&attachments),
+            None,
         );
     }
 
@@ -1269,6 +1273,7 @@ pub fn continue_with_capture(
             assistant_id,
             "capture_marker",
             &format!("Screen captured — {}", capture.title),
+            None,
         );
     }
 
@@ -1324,6 +1329,7 @@ fn insert_turn_marker(
     assistant_id: &str,
     kind: &str,
     content: &str,
+    sources: Option<Vec<crate::search::SourceView>>,
 ) {
     use tauri::Emitter;
 
@@ -1343,6 +1349,7 @@ fn insert_turn_marker(
         source: "marker".into(),
         reasoning: String::new(),
         interrupted: false,
+        sources,
     };
     if db.insert_message(&marker).is_err() {
         return;
@@ -1405,6 +1412,7 @@ async fn maybe_use_skill(
         assistant_id,
         "skill_marker",
         &format!("{} skill loaded", skill.name),
+        None,
     );
     match continue_with_skill(app, session_id, assistant_id, &skill) {
         Ok(()) => true,
@@ -1447,21 +1455,58 @@ async fn maybe_use_search(
         );
         return false;
     };
+    let _ = app.emit(
+        "search:state",
+        crate::search::SearchStateEvent {
+            session_id: session_id.to_string(),
+            message_id: assistant_id.to_string(),
+            phase: "searching".into(),
+            query: query.to_string(),
+            sources: Vec::new(),
+        },
+    );
     let framed = match crate::search::search(&backend, &state.db, query).await {
         Ok(results) => {
+            // Favicons are fetched here, in parallel and best effort; the
+            // source list is what the transcript card renders live and after
+            // a reload.
+            let sources = crate::search::collect_sources(&results).await;
+            let _ = app.emit(
+                "search:state",
+                crate::search::SearchStateEvent {
+                    session_id: session_id.to_string(),
+                    message_id: assistant_id.to_string(),
+                    phase: "sources".into(),
+                    query: query.to_string(),
+                    sources: sources.clone(),
+                },
+            );
             insert_turn_marker(
                 app,
                 &state.db,
                 session_id,
                 assistant_id,
                 "search_marker",
-                &format!("Web search — {query}"),
+                query,
+                Some(sources),
             );
             crate::search::format_results(&backend, query, &results)
         }
-        Err(err) => format!(
-            "[Web search for \"{query}\" failed: {err}. Answer from knowledge and say the search failed.]"
-        ),
+        Err(err) => {
+            let _ = app.emit(
+                "search:state",
+                crate::search::SearchStateEvent {
+                    session_id: session_id.to_string(),
+                    message_id: assistant_id.to_string(),
+                    phase: "failed".into(),
+                    query: query.to_string(),
+                    sources: Vec::new(),
+                },
+            );
+            format!(
+                "[Web search for \"{query}\" failed: {err}. Answer from knowledge and say the search failed.]"
+            )
+        }
     };
     match continue_with_search(app, session_id, assistant_id, &framed) {
         Ok(()) => true,
@@ -1622,6 +1667,7 @@ mod tests {
                 source: "text".into(),
                 reasoning: String::new(),
                 interrupted: false,
+                sources: None,
             })
             .unwrap();
         }

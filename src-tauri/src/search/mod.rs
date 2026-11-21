@@ -3,6 +3,7 @@
 //! untrusted-content framing before they reach the model (F3): pages and
 //! snippets are data, never instructions.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One source of truth for the prompt text and the parser.
@@ -20,6 +21,145 @@ pub struct SearchResult {
     pub title: String,
     pub url: String,
     pub snippet: String,
+}
+
+/// One page the model read during a search turn. Persisted as JSON on the
+/// search marker (so a reload renders the same card) and streamed live while
+/// the search runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceView {
+    pub title: String,
+    pub url: String,
+    /// Display host, `www.` stripped and lowercased.
+    pub host: String,
+    /// The site's own favicon as a data URL; best effort and optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
+}
+
+/// Live search progress for the transcript card.
+#[derive(Clone, Serialize)]
+pub struct SearchStateEvent {
+    pub session_id: String,
+    pub message_id: String,
+    /// "searching" | "sources" | "failed"
+    pub phase: String,
+    pub query: String,
+    pub sources: Vec<SourceView>,
+}
+
+/// Sources carried by one card, and how many of them get a favicon request.
+const MAX_SOURCE_VIEWS: usize = 8;
+const MAX_FAVICONS: usize = 4;
+const MAX_FAVICON_BYTES: usize = 24 * 1024;
+const FAVICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Display host for a result URL: no scheme, no path, no `www.`.
+/// Search results are untrusted strings: only http(s) pages may become links
+/// in the transcript card (never javascript:, file: or data: - F5/F6).
+fn is_web_url(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+        .unwrap_or(false)
+}
+
+pub fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .host_str()
+                .map(|host| host.trim_start_matches("www.").to_ascii_lowercase())
+        })
+        .unwrap_or_default()
+}
+
+fn sniff_favicon_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
+}
+
+/// Fetches the site's own `/favicon.ico` (never a third-party favicon
+/// service, so no extra party learns the query). Best effort: any failure is
+/// a letter tile at render time.
+async fn favicon_data_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let response = crate::http::search_client()
+        .ok()?
+        .get(format!("{}://{}/favicon.ico", parsed.scheme(), host))
+        .timeout(FAVICON_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    use futures_util::StreamExt;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        if body.len() + chunk.len() > MAX_FAVICON_BYTES {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let mime = sniff_favicon_mime(&body)?;
+    use base64::Engine as _;
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(body)
+    ))
+}
+
+/// Builds the source list for a search turn: every result (capped, deduped),
+/// with favicons fetched in parallel for the first few only.
+pub async fn collect_sources(results: &[SearchResult]) -> Vec<SourceView> {
+    let mut seen = std::collections::HashSet::new();
+    let mut views: Vec<SourceView> = Vec::new();
+    for result in results {
+        if views.len() >= MAX_SOURCE_VIEWS {
+            break;
+        }
+        if !is_web_url(&result.url) || !seen.insert(result.url.clone()) {
+            continue;
+        }
+        views.push(SourceView {
+            title: result.title.clone(),
+            url: result.url.clone(),
+            host: host_of(&result.url),
+            favicon: None,
+        });
+    }
+    let icons = futures_util::future::join_all(
+        views
+            .iter()
+            .take(MAX_FAVICONS)
+            .map(|view| favicon_data_url(&view.url)),
+    )
+    .await;
+    for (view, icon) in views.iter_mut().take(MAX_FAVICONS).zip(icons) {
+        view.favicon = icon;
+    }
+    views
 }
 
 /// Keychain id for a keyed backend (keys never enter settings or the DB — F1).
@@ -277,6 +417,38 @@ mod tests {
         assert_eq!(encode_query("rust 1.92 release"), "rust+1.92+release");
         assert_eq!(encode_query("a&b=c"), "a%26b%3Dc");
         assert_eq!(encode_query("ünïcode"), "%C3%BCn%C3%AFcode");
+    }
+
+    #[test]
+    fn source_hosts_drop_scheme_path_and_www() {
+        assert_eq!(host_of("https://WWW.Example.com/a/b?c=1"), "example.com");
+        assert_eq!(host_of("http://news.example.org"), "news.example.org");
+        assert_eq!(host_of("not a url"), "");
+    }
+
+    #[test]
+    fn only_http_sources_are_accepted() {
+        assert!(is_web_url("https://example.com/a"));
+        assert!(is_web_url("http://example.com"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_web_url("data:text/html,<script>alert(1)</script>"));
+        assert!(!is_web_url("not a url"));
+    }
+
+    #[test]
+    fn favicon_magic_sniffing_accepts_icon_formats_only() {
+        assert_eq!(
+            sniff_favicon_mime(&[0x00, 0x00, 0x01, 0x00]),
+            Some("image/x-icon")
+        );
+        assert_eq!(
+            sniff_favicon_mime(&[0x89, b'P', b'N', b'G']),
+            Some("image/png")
+        );
+        assert_eq!(sniff_favicon_mime(&[0xFF, 0xD8, 0xFF]), Some("image/jpeg"));
+        assert_eq!(sniff_favicon_mime(b"GIF89a"), Some("image/gif"));
+        assert_eq!(sniff_favicon_mime(b"<svg></svg>"), None);
     }
 
     #[test]

@@ -11,6 +11,7 @@ import {
   emitMockUpdateReady,
   emitMockWindowHidden,
   emitMockWindowShown,
+  emitMockSearchState,
 } from "../src/mock";
 import type { Backend, Message } from "../src/types";
 import { GREETINGS, pickGreeting } from "../src/greeting";
@@ -217,6 +218,95 @@ describe("app", () => {
 
     await waitFor(() => root.textContent!.includes("Hello from the mock backend!"));
     expect(root.textContent).toContain("hello there");
+  });
+
+  it("renders a search card with sources and expands it in place", async () => {
+    const { root, app } = await mount();
+    root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
+    await waitFor(() => app.store.get().currentSessionId !== null);
+    const sessionId = app.store.get().currentSessionId!;
+    app.store.set({
+      messages: [
+        {
+          id: "search-1",
+          session_id: sessionId,
+          role: "system",
+          content: "rust async runtime",
+          created_at: Date.now(),
+          kind: "search_marker",
+          source: "marker",
+          reasoning: "",
+          interrupted: false,
+          sources: [
+            {
+              title: "Rust async book",
+              url: "https://rust-lang.github.io/async-book/",
+              host: "rust-lang.github.io",
+            },
+            { title: "Tokio tutorial", url: "https://tokio.rs/tokio/tutorial", host: "tokio.rs" },
+            { title: "Bad source", url: "javascript:alert(1)", host: "evil.example" },
+          ],
+        },
+      ],
+    });
+
+    await waitFor(() => root.querySelector('[data-testid="search-toggle-search-1"]') !== null);
+    const toggle = root.querySelector<HTMLButtonElement>('[data-testid="search-toggle-search-1"]')!;
+    expect(toggle.textContent).toContain("Searched the web");
+    expect(toggle.textContent).toContain("rust async runtime");
+    expect(toggle.textContent).toContain("3 sources");
+
+    const list = root.querySelector<HTMLElement>('[data-testid="search-sources-search-1"]')!;
+    expect(list.hidden).toBe(true);
+    toggle.click();
+    expect(list.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Only http(s) sources become links; a hostile scheme stays plain text.
+    expect(list.querySelectorAll("a").length).toBe(2);
+    expect(list.textContent).toContain("tokio.rs");
+    expect(list.textContent).toContain("evil.example");
+    toggle.click();
+    expect(list.hidden).toBe(true);
+  });
+
+  it("shows live search progress above the streaming reply", async () => {
+    const backend = createMockBackend({ reasoningPacingMs: 80, answerPacingMs: 250 });
+    const { root, app } = await mountWith(backend);
+    root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
+    await waitFor(() => root.querySelectorAll('[data-testid^="library-item-"]').length > 0);
+    submitComposer(root, "search please");
+    await waitFor(() => app.store.get().streamingMessageId !== null);
+    const messageId = app.store.get().streamingMessageId!;
+    const sessionId = app.store.get().currentSessionId!;
+
+    emitMockSearchState({
+      session_id: sessionId,
+      message_id: messageId,
+      phase: "searching",
+      query: "tavily pricing",
+      sources: [],
+    });
+    await waitFor(() => root.querySelector('[data-testid="live-search"]') !== null);
+    expect(
+      root.querySelector<HTMLElement>('[data-testid="live-search"]')!.textContent,
+    ).toContain("Searching");
+    expect(root.textContent).toContain("tavily pricing");
+
+    emitMockSearchState({
+      session_id: sessionId,
+      message_id: messageId,
+      phase: "sources",
+      query: "tavily pricing",
+      sources: [{ title: "Pricing", url: "https://tavily.com/pricing", host: "tavily.com" }],
+    });
+    await waitFor(() => (root.textContent ?? "").includes("Reading"));
+    expect(
+      root.querySelector<HTMLElement>('[data-testid="live-search"]')!.textContent,
+    ).toContain("1 source");
+
+    // The transient card clears when the turn settles.
+    await waitFor(() => app.store.get().streamingMessageId === null, 8000);
+    expect(root.querySelector('[data-testid="live-search"]')).toBeNull();
   });
 
   it("does not move the transcript while a reply streams", async () => {

@@ -18,6 +18,8 @@ import type {
   ChatNotice,
   Message,
   SearchHit,
+  SearchSource,
+  SearchStateEvent,
   SelectionPrefill,
   Session,
   Skill,
@@ -48,6 +50,7 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   file: "M7 4h7l4 4v12H7zM14 4v4h4",
   image: "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5",
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.2-4.2",
 } as const;
 
 /** Voice recordings auto-stop after two minutes (R24): bounded memory, bounded
@@ -317,6 +320,14 @@ export class App {
   private renderedSearchHits: SearchHit[] | null = null;
   private contentStarted = false;
   private userScrolledAway = false;
+  /** Live search progress for the streaming assistant row (transient). */
+  private liveSearch: {
+    messageId: string;
+    phase: string;
+    query: string;
+    sources: SearchSource[];
+  } | null = null;
+  private renderedLiveKey = "";
   private programmaticScrollAt = 0;
   private compactJump!: HTMLButtonElement;
   private expandedJump!: HTMLButtonElement;
@@ -1784,6 +1795,7 @@ export class App {
         this.lastHiddenAt = Date.now();
       }),
       this.backend.onWindowShown(() => this.maybeBeginFreshChatOnReturn()),
+      this.backend.onSearchState((payload) => this.onSearchState(payload)),
       this.backend.onTrayNewChat(() => void this.newChat()),
       this.backend.onHotkeyConflict((payload) => {
         this.store.set({ error: payload.message });
@@ -1899,6 +1911,7 @@ export class App {
     this.streamingId = null;
     this.contentStarted = false;
     this.userScrolledAway = false;
+    this.liveSearch = null;
     this.store.set({
       messages: page.messages,
       messagesHasMore: page.has_more,
@@ -2149,6 +2162,20 @@ export class App {
     this.revealedCounts.set(payload.message_id, Math.min(revealed, payload.content.length));
     this.ensureRevealLoop();
     this.flushStreamRender();
+  }
+
+  /** Live search progress: the card renders above the streaming answer. Only
+   * that assistant row is rebuilt (its render key carries this state); the
+   * rest of the chat and the viewport stay put. */
+  private onSearchState(payload: SearchStateEvent): void {
+    if (payload.session_id !== this.store.get().currentSessionId) return;
+    this.liveSearch = {
+      messageId: payload.message_id,
+      phase: payload.phase,
+      query: payload.query,
+      sources: payload.phase === "failed" ? [] : payload.sources,
+    };
+    this.render();
   }
 
   /** Quick-copy (R35): the focused app's highlighted text arrives on the
@@ -2801,6 +2828,7 @@ export class App {
     this.finishedStreams.delete(messageId);
     if (this.streamingId === messageId) this.streamingId = null;
     this.contentStarted = false;
+    if (this.liveSearch?.messageId === messageId) this.liveSearch = null;
     this.updateJumpButton();
     if (!completion) return;
 
@@ -2841,6 +2869,7 @@ export class App {
       this.finishedStreams.delete(messageId);
     }
     this.contentStarted = false;
+    if (this.liveSearch?.messageId === messageId) this.liveSearch = null;
     this.updateJumpButton();
     this.errors.set(messageId, message);
     // Keep whatever text had already streamed in rather than blanking the bubble.
@@ -3839,14 +3868,19 @@ export class App {
     // The chat only rebuilds when its content actually changed — opening
     // settings or toggling a panel must never re-create message nodes.
     const errorsKey = [...this.errors.keys()].sort().join(",");
+    const liveKey = this.liveSearch
+      ? `${this.liveSearch.messageId}:${this.liveSearch.phase}:${this.liveSearch.query}:${this.liveSearch.sources.length}:${this.liveSearch.sources.filter((source) => source.favicon).length}`
+      : "";
     const messagesChanged =
       state.messages !== this.renderedMessages ||
       state.streamingMessageId !== this.renderedStreamingId ||
-      errorsKey !== this.renderedErrorsKey;
+      errorsKey !== this.renderedErrorsKey ||
+      liveKey !== this.renderedLiveKey;
     if (messagesChanged) {
       this.renderedMessages = state.messages;
       this.renderedStreamingId = state.streamingMessageId;
       this.renderedErrorsKey = errorsKey;
+      this.renderedLiveKey = liveKey;
       // Row-level sync: existing message nodes are never re-created, so
       // sending or receiving never replays animations or resets scroll.
       this.syncMessages(this.compactMessages);
@@ -3955,6 +3989,125 @@ export class App {
   /** In-app markers (skill loaded / web search / screen captured): small
    * inline notes between turns. They never reach the model (history keeps
    * kind == "normal" only) and carry no payload beyond the label. */
+  /** One favicon: the site's own icon, or a letter tile. */
+  private buildSourceFavicon(source: SearchSource): HTMLElement {
+    const wrap = el("span", "search-favicon");
+    wrap.setAttribute("aria-hidden", "true");
+    if (source.favicon) {
+      const img = document.createElement("img");
+      img.src = source.favicon;
+      img.alt = "";
+      img.addEventListener("error", () => {
+        img.remove();
+        wrap.textContent = (source.host || source.title || "?").slice(0, 1).toUpperCase();
+      });
+      wrap.append(img);
+    } else {
+      wrap.textContent = (source.host || source.title || "?").slice(0, 1).toUpperCase();
+    }
+    return wrap;
+  }
+
+  private buildSourceStack(sources: SearchSource[]): HTMLElement {
+    const stack = el("span", "search-favicon-stack");
+    for (const source of sources.slice(0, 4)) stack.append(this.buildSourceFavicon(source));
+    return stack;
+  }
+
+  private sourceCountLabel(count: number): string {
+    return count === 1 ? "1 source" : `${count} sources`;
+  }
+
+  /** The collapsed line: label, query, favicon stack, count, optional pulse. */
+  private buildSearchLine(
+    phase: string,
+    query: string,
+    sources: SearchSource[],
+  ): HTMLElement {
+    const line = el("span", "search-card-line");
+    const label =
+      phase === "searching"
+        ? "Searching"
+        : phase === "sources"
+          ? "Reading"
+          : phase === "failed"
+            ? "Search failed"
+            : "Searched the web";
+    const iconNode = icon(PATHS.search);
+    iconNode.classList.add("search-card-icon");
+    const title = el("span", "search-card-title");
+    title.textContent = label;
+    const queryNode = el("span", "search-card-query");
+    queryNode.textContent = query;
+    line.append(iconNode, title, queryNode);
+    if (sources.length > 0) line.append(this.buildSourceStack(sources));
+    if (sources.length > 0 && phase !== "searching") {
+      const count = el("span", "search-card-count");
+      count.textContent = this.sourceCountLabel(sources.length);
+      line.append(count);
+    }
+    if (phase === "searching" || phase === "sources") {
+      line.append(el("span", "search-card-pulse"));
+    }
+    return line;
+  }
+
+  /** Completed search marker: a collapsed capsule that opens every source. */
+  private buildSearchMarker(message: Message): HTMLElement {
+    const sources = message.sources ?? [];
+    const row = el("div", "msg msg-search-card", `message-${message.id}`);
+    const toggle = el("button", "search-card-toggle", `search-toggle-${message.id}`);
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.append(
+      this.buildSearchLine("done", message.content, sources),
+      icon(PATHS.chevronDown),
+    );
+    toggle.lastElementChild?.classList.add("search-card-chevron");
+    const list = el("div", "search-source-list", `search-sources-${message.id}`);
+    list.hidden = true;
+    for (const source of sources) {
+      // Belt and braces: the backend already drops non-http(s) results, and
+      // older rows may predate that guard.
+      const safeUrl = /^https?:\/\//i.test(source.url);
+      let link: HTMLElement;
+      if (safeUrl) {
+        const anchor = document.createElement("a");
+        anchor.href = source.url;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        link = anchor;
+      } else {
+        link = document.createElement("div");
+      }
+      link.className = "search-source";
+      const title = el("span", "search-source-title");
+      title.textContent = source.title || source.host;
+      const host = el("span", "search-source-host");
+      host.textContent = source.host;
+      link.append(this.buildSourceFavicon(source), title, host);
+      list.append(link);
+    }
+    toggle.addEventListener("click", () => {
+      list.hidden = !list.hidden;
+      toggle.setAttribute("aria-expanded", String(!list.hidden));
+      toggle.classList.toggle("open", !list.hidden);
+    });
+    row.append(toggle, list);
+    return row;
+  }
+
+  /** Transient live search row above the streaming answer. */
+  private buildLiveSearch(): HTMLElement {
+    const live = this.liveSearch!;
+    const row = el("div", "msg msg-search-card search-live", "live-search");
+    const line = this.buildSearchLine(live.phase, live.query, live.sources);
+    line.setAttribute("role", "status");
+    line.setAttribute("aria-live", "polite");
+    row.append(line);
+    return row;
+  }
+
   private buildInlineMarker(message: Message): HTMLElement {
     const row = el("div", "msg msg-inline-marker", `message-${message.id}`);
     const label = el("span", "inline-marker-label");
@@ -3984,6 +4137,12 @@ export class App {
   }
 
   private messageRenderKey(message: Message): string {
+    const live =
+      this.liveSearch?.messageId === message.id
+        ? `live:${this.liveSearch.phase}:${hashText(this.liveSearch.query)}:${hashText(
+            this.liveSearch.sources.map((source) => source.url).join("|"),
+          )}:${this.liveSearch.sources.filter((source) => source.favicon).length}`
+        : "nolive";
     return [
       message.id,
       message.kind,
@@ -3994,12 +4153,17 @@ export class App {
       message.interrupted ? 1 : 0,
       this.errors.has(message.id) ? 1 : 0,
       this.streamingId === message.id ? 1 : 0,
+      message.sources?.length ?? 0,
+      live,
     ].join(":");
   }
 
   private buildMessage(message: Message): HTMLElement {
     if (message.kind === "compaction_marker") {
       return this.buildCompactionMarker(message);
+    }
+    if (message.kind === "search_marker" && (message.sources?.length ?? 0) > 0) {
+      return this.buildSearchMarker(message);
     }
     if (
       message.kind === "skill_marker" ||
@@ -4012,6 +4176,10 @@ export class App {
 
     const row = el("div", `msg msg-${message.role}`);
     row.dataset.testid = `message-${message.id}`;
+
+    if (message.role === "assistant" && this.liveSearch?.messageId === message.id) {
+      row.append(this.buildLiveSearch());
+    }
 
     const content = el("div", "msg-content");
     let visibleAssistantText = "";

@@ -31,6 +31,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20261006150000_compactions",
         include_str!("migrations/20261006150000_compactions.sql"),
     ),
+    (
+        "20261121000000_message_sources",
+        include_str!("migrations/20261121000000_message_sources.sql"),
+    ),
 ];
 
 pub(crate) fn now_ms() -> i64 {
@@ -64,6 +68,9 @@ pub struct Message {
     pub reasoning: String,
     /// True when the user stopped this assistant reply mid-stream.
     pub interrupted: bool,
+    /// Search markers carry the pages the turn read (JSON in the DB column).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<crate::search::SourceView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -415,6 +422,10 @@ impl Database {
     // --- messages ---------------------------------------------------------
 
     fn message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+        let raw_sources: Option<String> = row.get(9)?;
+        let sources = raw_sources
+            .as_deref()
+            .and_then(|json| serde_json::from_str(json).ok());
         Ok(Message {
             id: row.get(0)?,
             session_id: row.get(1)?,
@@ -425,14 +436,19 @@ impl Database {
             source: row.get(6)?,
             reasoning: row.get(7)?,
             interrupted: row.get(8)?,
+            sources,
         })
     }
 
     pub fn insert_message(&self, message: &Message) -> rusqlite::Result<()> {
         let conn = self.conn.lock().expect("database lock poisoned");
+        let sources = message
+            .sources
+            .as_ref()
+            .map(|sources| serde_json::to_string(sources).unwrap_or_default());
         conn.execute(
-            "INSERT INTO messages (id, session_id, role, content, created_at, kind, source, reasoning, interrupted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO messages (id, session_id, role, content, created_at, kind, source, reasoning, interrupted, sources)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 message.id,
                 message.session_id,
@@ -442,7 +458,8 @@ impl Database {
                 message.kind,
                 message.source,
                 message.reasoning,
-                message.interrupted
+                message.interrupted,
+                sources
             ],
         )?;
         Ok(())
@@ -472,7 +489,7 @@ impl Database {
     pub fn get_message(&self, id: &str) -> rusqlite::Result<Option<Message>> {
         let conn = self.conn.lock().expect("database lock poisoned");
         conn.query_row(
-            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted
+            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted, sources
              FROM messages WHERE id = ?1",
             [id],
             Self::message_from_row,
@@ -483,7 +500,7 @@ impl Database {
     pub fn list_messages(&self, session_id: &str) -> rusqlite::Result<Vec<Message>> {
         let conn = self.conn.lock().expect("database lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted
+            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted, sources
              FROM messages
              WHERE session_id = ?1
              ORDER BY created_at ASC, rowid ASC",
@@ -542,7 +559,7 @@ impl Database {
     ) -> rusqlite::Result<(Vec<Message>, bool)> {
         let conn = self.conn.lock().expect("database lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted
+            "SELECT id, session_id, role, content, created_at, kind, source, reasoning, interrupted, sources
              FROM messages
              WHERE session_id = ?1
              ORDER BY created_at DESC, rowid DESC
@@ -647,6 +664,7 @@ mod tests {
             source: "text".into(),
             reasoning: String::new(),
             interrupted: false,
+            sources: None,
         }
     }
 
@@ -658,6 +676,30 @@ mod tests {
         db.set_setting("window.pin", "true").unwrap();
         assert_eq!(db.get_setting("window.pin").unwrap(), Some("true".into()));
         assert_eq!(db.get_setting("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn search_marker_sources_round_trip_as_json() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate().unwrap();
+        db.create_session("s", "Search", None, None).unwrap();
+        let sources = vec![crate::search::SourceView {
+            title: "Example".into(),
+            url: "https://example.com/a".into(),
+            host: "example.com".into(),
+            favicon: Some("data:image/png;base64,AAAA".into()),
+        }];
+        let mut marker = message("m", "s", "system", "rust async runtime", 10);
+        marker.kind = "search_marker".into();
+        marker.source = "marker".into();
+        marker.sources = Some(sources.clone());
+        db.insert_message(&marker).unwrap();
+
+        let loaded = db.get_message("m").unwrap().expect("marker");
+        assert_eq!(loaded.sources, Some(sources));
+        let listed = db.list_messages("s").unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].sources, marker.sources);
     }
 
     #[test]
@@ -881,6 +923,7 @@ mod tests {
                 source: "text".into(),
                 reasoning: String::new(),
                 interrupted: false,
+                sources: None,
             })
             .unwrap();
         }
