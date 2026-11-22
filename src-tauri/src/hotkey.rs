@@ -8,6 +8,17 @@
 
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
+use std::sync::{OnceLock, RwLock};
+
+/// The parsed summon chord, warmed at startup and updated on a rebind. The
+/// chord fires several times a day but the settings row does not need a read
+/// (and a mutex wait behind a streaming persist) on every key press.
+static SUMMON_CACHE: OnceLock<RwLock<Option<Shortcut>>> = OnceLock::new();
+
+fn summon_cache() -> &'static RwLock<Option<Shortcut>> {
+    SUMMON_CACHE.get_or_init(|| RwLock::new(None))
+}
+
 pub const DEFAULT_SHORTCUT_LABEL: &str = "Alt+Shift+A";
 
 /// Where the rebindable summon chord lives.
@@ -172,13 +183,23 @@ pub fn parse_chord(label: &str) -> Option<Shortcut> {
 /// startup registration and the press handler.
 pub fn current_summon(app: &tauri::AppHandle) -> Shortcut {
     use tauri::Manager;
+    if let Some(cached) = *summon_cache().read().expect("summon cache poisoned") {
+        return cached;
+    }
     let stored = app
         .try_state::<crate::AppState>()
         .and_then(|state| state.db.get_setting(SUMMON_SETTING_KEY).ok().flatten());
-    stored
+    let parsed = stored
         .as_deref()
         .and_then(parse_chord)
-        .unwrap_or_else(default_summon)
+        .unwrap_or_else(default_summon);
+    *summon_cache().write().expect("summon cache poisoned") = Some(parsed);
+    parsed
+}
+
+/// Warms or updates the cache after a successful registration.
+pub fn cache_summon(chord: Shortcut) {
+    *summon_cache().write().expect("summon cache poisoned") = Some(chord);
 }
 
 pub fn default_summon() -> Shortcut {
@@ -199,6 +220,7 @@ pub fn rebind_summon(app: &tauri::AppHandle, chord: &str) -> Result<(), String> 
     };
     let previous = current_summon(app);
     if previous == next {
+        cache_summon(next);
         return Ok(());
     }
     let _ = app.global_shortcut().unregister(previous);
@@ -209,6 +231,7 @@ pub fn rebind_summon(app: &tauri::AppHandle, chord: &str) -> Result<(), String> 
             "{chord} could not be registered — it may be taken by another app."
         ));
     }
+    cache_summon(next);
     Ok(())
 }
 
