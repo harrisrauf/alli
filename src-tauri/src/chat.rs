@@ -676,7 +676,7 @@ pub fn start_generation_with(
     // The files that ride this turn are acknowledged in the transcript before
     // the stream starts, so the marker reads between question and answer.
     if !attachments.is_empty() {
-        insert_turn_marker(
+        let _ = insert_turn_marker(
             app,
             db,
             session_id,
@@ -1317,7 +1317,7 @@ pub fn continue_with_capture(
     // memory-only, F4; the marker is just a label).
     {
         let state = app.state::<crate::AppState>();
-        insert_turn_marker(
+        let _ = insert_turn_marker(
             app,
             &state.db,
             session_id,
@@ -1370,9 +1370,10 @@ pub fn continue_with_skill(
 /// Inserts a small inline marker into the transcript — "Translate skill
 /// loaded", "Web search — …", "Screen captured — …". Timed a tick before the
 /// assistant message so it reads between the question and the answer; markers
-/// never enter model history (build_history keeps kind == "normal" only) and
-/// carry no payload beyond the label. The reload notice lets the chat pick it
-/// up immediately, including mid-stream.
+/// never enter model history (build_history keeps kind == "normal" only).
+/// Non-search markers carry no payload beyond the label; search markers also
+/// carry the source list. Returns the marker id so late favicons can patch it.
+/// The reload notice lets the chat pick it up immediately, including mid-stream.
 fn insert_turn_marker(
     app: &AppHandle,
     db: &crate::db::Database,
@@ -1381,7 +1382,7 @@ fn insert_turn_marker(
     kind: &str,
     content: &str,
     sources: Option<Vec<crate::search::SourceView>>,
-) {
+) -> Option<String> {
     use tauri::Emitter;
 
     let created_at = db
@@ -1403,7 +1404,7 @@ fn insert_turn_marker(
         sources,
     };
     if db.insert_message(&marker).is_err() {
-        return;
+        return None;
     }
     let _ = app.emit(
         "chat:notice",
@@ -1413,6 +1414,7 @@ fn insert_turn_marker(
             reload: true,
         },
     );
+    Some(marker.id)
 }
 
 /// Emits the done event a skill/search turn deferred while it tried to
@@ -1456,7 +1458,7 @@ async fn maybe_use_skill(
     let Ok(Some(skill)) = state.db.find_enabled_skill(name) else {
         return false;
     };
-    insert_turn_marker(
+    let _ = insert_turn_marker(
         app,
         &state.db,
         session_id,
@@ -1518,10 +1520,10 @@ async fn maybe_use_search(
     );
     let framed = match crate::search::search(&backend, &state.db, query).await {
         Ok(results) => {
-            // Favicons are fetched here, in parallel and best effort; the
-            // source list is what the transcript card renders live and after
-            // a reload.
-            let sources = crate::search::collect_sources(&results).await;
+            // Render the card now, without waiting on favicon fetches. Icons are
+            // a second pass: the answer's second leg starts first, and the
+            // marker is patched when they arrive.
+            let sources = crate::search::source_views(&results);
             let _ = app.emit(
                 "search:state",
                 crate::search::SearchStateEvent {
@@ -1532,7 +1534,7 @@ async fn maybe_use_search(
                     sources: sources.clone(),
                 },
             );
-            insert_turn_marker(
+            let marker_id = insert_turn_marker(
                 app,
                 &state.db,
                 session_id,
@@ -1541,6 +1543,31 @@ async fn maybe_use_search(
                 query,
                 Some(sources),
             );
+            if let Some(marker_id) = marker_id {
+                let background = app.clone();
+                let background_session = session_id.to_string();
+                let background_results = results.clone();
+                tauri::async_runtime::spawn(async move {
+                    let enriched = crate::search::collect_sources(&background_results).await;
+                    let Some(state) = background.try_state::<crate::AppState>() else {
+                        return;
+                    };
+                    if state
+                        .db
+                        .update_message_sources(&marker_id, &enriched)
+                        .is_ok()
+                    {
+                        let _ = background.emit(
+                            "search:sources",
+                            crate::search::SearchSourcesEvent {
+                                session_id: background_session,
+                                message_id: marker_id,
+                                sources: enriched,
+                            },
+                        );
+                    }
+                });
+            }
             crate::search::format_results(&backend, query, &results)
         }
         Err(err) => {

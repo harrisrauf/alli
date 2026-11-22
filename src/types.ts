@@ -101,6 +101,14 @@ export interface SearchStateEvent {
   sources: SearchSource[];
 }
 
+/** Favicons that arrive after the search answer has already started. */
+export interface SearchSourcesEvent {
+  session_id: string;
+  /** The persisted search marker whose card should pick up the icons. */
+  message_id: string;
+  sources: SearchSource[];
+}
+
 /** An update finished downloading and verifying (R29): the UI offers a
  * restart into it while idle. */
 export interface UpdateReady {
@@ -285,6 +293,8 @@ export interface Backend {
   onWindowShown(cb: () => void): Unsubscribe;
   /** Live search progress for the transcript card. */
   onSearchState(cb: (payload: SearchStateEvent) => void): Unsubscribe;
+  /** Favicons that arrive after the search answer started. */
+  onSearchSources(cb: (payload: SearchSourcesEvent) => void): Unsubscribe;
   onTrayNewChat(cb: () => void): Unsubscribe;
   onHotkeyConflict(cb: (payload: HotkeyConflict) => void): Unsubscribe;
   onStreamDelta(cb: (payload: StreamDelta) => void): Unsubscribe;

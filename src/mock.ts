@@ -14,6 +14,7 @@ import type {
   ModelInfo,
   ProviderView,
   SearchHit,
+  SearchSourcesEvent,
   SearchStateEvent,
   SelectionPrefill,
   Session,
@@ -55,6 +56,7 @@ const summonListeners = listeners<void>();
 const windowHiddenListeners = listeners<void>();
 const windowShownListeners = listeners<void>();
 const searchStateListeners = listeners<SearchStateEvent>();
+const searchSourcesListeners = listeners<SearchSourcesEvent>();
 const trayNewChatListeners = listeners<void>();
 const conflictListeners = listeners<HotkeyConflict>();
 
@@ -76,6 +78,11 @@ export function emitMockWindowShown(): void {
 /** Test hook: fires live search progress for the transcript card. */
 export function emitMockSearchState(payload: SearchStateEvent): void {
   searchStateListeners.emit(payload);
+}
+
+/** Test hook: fires favicons that arrived after the search answer started. */
+export function emitMockSearchSources(payload: SearchSourcesEvent): void {
+  searchSourcesListeners.emit(payload);
 }
 
 /** Test hook: fires a stream error (used for stale/foreign-session scoping). */
@@ -713,6 +720,9 @@ export function createMockBackend(
     },
     onSearchState(cb) {
       return searchStateListeners.add((payload) => cb(payload));
+    },
+    onSearchSources(cb) {
+      return searchSourcesListeners.add((payload) => cb(payload));
     },
     onTrayNewChat(cb) {
       return trayNewChatListeners.add(() => cb());

@@ -19,6 +19,7 @@ import type {
   Message,
   SearchHit,
   SearchSource,
+  SearchSourcesEvent,
   SearchStateEvent,
   SelectionPrefill,
   Session,
@@ -1799,6 +1800,7 @@ export class App {
       }),
       this.backend.onWindowShown(() => this.maybeBeginFreshChatOnReturn()),
       this.backend.onSearchState((payload) => this.onSearchState(payload)),
+      this.backend.onSearchSources((payload) => this.onSearchSources(payload)),
       this.backend.onTrayNewChat(() => void this.newChat()),
       this.backend.onHotkeyConflict((payload) => {
         this.store.set({ error: payload.message });
@@ -2179,6 +2181,17 @@ export class App {
       sources: payload.phase === "failed" ? [] : payload.sources,
     };
     this.render();
+  }
+
+  /** Favicons land after the search answer starts; patch the marker row only. */
+  private onSearchSources(payload: SearchSourcesEvent): void {
+    if (payload.session_id !== this.store.get().currentSessionId) return;
+    const messages = this.store.get().messages;
+    const index = messages.findIndex((message) => message.id === payload.message_id);
+    if (index < 0) return;
+    const next = messages.slice();
+    next[index] = { ...next[index], sources: payload.sources };
+    this.store.set({ messages: next });
   }
 
   /** Quick-copy (R35): the focused app's highlighted text arrives on the
@@ -4157,6 +4170,7 @@ export class App {
       this.errors.has(message.id) ? 1 : 0,
       this.streamingId === message.id ? 1 : 0,
       message.sources?.length ?? 0,
+      message.sources?.reduce((total, source) => total + (source.favicon?.length ?? 0), 0) ?? 0,
       live,
     ].join(":");
   }

@@ -48,6 +48,15 @@ pub struct SearchStateEvent {
     pub sources: Vec<SourceView>,
 }
 
+/// Favicons that arrived after the turn started (they never block the answer).
+#[derive(Clone, Serialize)]
+pub struct SearchSourcesEvent {
+    pub session_id: String,
+    /// The persisted search marker whose card should pick up the icons.
+    pub message_id: String,
+    pub sources: Vec<SourceView>,
+}
+
 /// Sources carried by one card, and how many of them get a favicon request.
 const MAX_SOURCE_VIEWS: usize = 8;
 const MAX_FAVICONS: usize = 4;
@@ -132,7 +141,10 @@ async fn favicon_data_url(url: &str) -> Option<String> {
 
 /// Builds the source list for a search turn: every result (capped, deduped),
 /// with favicons fetched in parallel for the first few only.
-pub async fn collect_sources(results: &[SearchResult]) -> Vec<SourceView> {
+/// Builds the card's source list without fetching any icons. This is the fast
+/// path: the marker and the live card can render immediately, and favicons
+/// arrive later through `collect_sources`.
+pub fn source_views(results: &[SearchResult]) -> Vec<SourceView> {
     let mut seen = std::collections::HashSet::new();
     let mut views: Vec<SourceView> = Vec::new();
     for result in results {
@@ -149,6 +161,11 @@ pub async fn collect_sources(results: &[SearchResult]) -> Vec<SourceView> {
             favicon: None,
         });
     }
+    views
+}
+
+pub async fn collect_sources(results: &[SearchResult]) -> Vec<SourceView> {
+    let mut views = source_views(results);
     let icons = futures_util::future::join_all(
         views
             .iter()
@@ -479,6 +496,37 @@ mod tests {
         assert!(directive.contains("[[search:your query]]"));
         assert!(directive.contains("Do not state, guess, or preview"));
         assert!(directive.contains("clearly labelled as unverified"));
+    }
+
+    #[test]
+    fn source_views_are_fast_deduped_and_http_only() {
+        let results = vec![
+            SearchResult {
+                title: "A".into(),
+                url: "https://example.com/a".into(),
+                snippet: "one".into(),
+            },
+            SearchResult {
+                title: "A again".into(),
+                url: "https://example.com/a".into(),
+                snippet: "duplicate".into(),
+            },
+            SearchResult {
+                title: "B".into(),
+                url: "https://b.example/x".into(),
+                snippet: "two".into(),
+            },
+            SearchResult {
+                title: "Bad".into(),
+                url: "javascript:alert(1)".into(),
+                snippet: "bad".into(),
+            },
+        ];
+        let views = source_views(&results);
+        assert_eq!(views.len(), 2);
+        assert!(views.iter().all(|view| view.favicon.is_none()));
+        assert_eq!(views[0].host, "example.com");
+        assert_eq!(views[1].host, "b.example");
     }
 
     #[test]

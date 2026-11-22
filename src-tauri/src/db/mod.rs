@@ -486,6 +486,22 @@ impl Database {
         Ok(())
     }
 
+    /// Fills in favicons after the search answer has already started; the
+    /// marker was inserted with the fast, icon-free source list.
+    pub fn update_message_sources(
+        &self,
+        id: &str,
+        sources: &[crate::search::SourceView],
+    ) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(sources).unwrap_or_default();
+        let conn = self.conn.lock().expect("database lock poisoned");
+        conn.execute(
+            "UPDATE messages SET sources = ?1 WHERE id = ?2",
+            params![json, id],
+        )?;
+        Ok(())
+    }
+
     pub fn get_message(&self, id: &str) -> rusqlite::Result<Option<Message>> {
         let conn = self.conn.lock().expect("database lock poisoned");
         conn.query_row(
@@ -676,6 +692,26 @@ mod tests {
         db.set_setting("window.pin", "true").unwrap();
         assert_eq!(db.get_setting("window.pin").unwrap(), Some("true".into()));
         assert_eq!(db.get_setting("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn search_marker_sources_can_be_filled_after_insert() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate().unwrap();
+        db.create_session("s", "Search", None, None).unwrap();
+        let mut marker = message("m", "s", "system", "lahore weather", 10);
+        marker.kind = "search_marker".into();
+        marker.source = "marker".into();
+        db.insert_message(&marker).unwrap();
+
+        let sources = vec![crate::search::SourceView {
+            title: "Weather".into(),
+            url: "https://weatherapi.com/".into(),
+            host: "weatherapi.com".into(),
+            favicon: Some("data:image/png;base64,AAAA".into()),
+        }];
+        db.update_message_sources("m", &sources).unwrap();
+        assert_eq!(db.get_message("m").unwrap().unwrap().sources, Some(sources));
     }
 
     #[test]

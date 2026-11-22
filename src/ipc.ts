@@ -112,6 +112,7 @@ export const tauriBackend: Backend = {
   onWindowHidden: (cb) => asUnsubscribe(subscribe("window:hidden", cb)),
   onWindowShown: (cb) => asUnsubscribe(subscribe("window:shown", cb)),
   onSearchState: (cb) => asUnsubscribe(subscribe("search:state", cb)),
+  onSearchSources: (cb) => asUnsubscribe(subscribe("search:sources", cb)),
   onTrayNewChat: (cb) => asUnsubscribe(subscribe("tray:new-chat", cb)),
   onHotkeyConflict: (cb) => asUnsubscribe(subscribe<HotkeyConflict>("hotkey:conflict", cb)),
   onStreamDelta: (cb) => asUnsubscribe(subscribe<StreamDelta>("stream:delta", cb)),

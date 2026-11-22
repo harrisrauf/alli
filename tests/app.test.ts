@@ -12,6 +12,7 @@ import {
   emitMockWindowHidden,
   emitMockWindowShown,
   emitMockSearchState,
+  emitMockSearchSources,
 } from "../src/mock";
 import type { Backend, Message } from "../src/types";
 import { GREETINGS, pickGreeting } from "../src/greeting";
@@ -280,6 +281,24 @@ describe("app", () => {
     expect(list.textContent).toContain("evil.example");
     toggle.click();
     expect(list.hidden).toBe(true);
+
+    // Icons can arrive after the card rendered; patch it without a reload.
+    emitMockSearchSources({
+      session_id: sessionId,
+      message_id: "search-1",
+      sources: [
+        {
+          title: "Rust async book",
+          url: "https://rust-lang.github.io/async-book/",
+          host: "rust-lang.github.io",
+          favicon: "data:image/png;base64,iVBORw0KGgo=",
+        },
+      ],
+    });
+    await waitFor(
+      () =>
+        root.querySelector('[data-testid="message-search-1"] .search-favicon img') !== null,
+    );
   });
 
   it("shows live search progress above the streaming reply", async () => {
