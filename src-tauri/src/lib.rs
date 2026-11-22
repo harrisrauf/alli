@@ -286,9 +286,21 @@ pub fn run() {
             tray::setup_tray(app.handle())?;
             tray::set_activity(app.handle(), false);
 
-            // The snipping overlay is pre-created hidden: pressing Alt+Shift+S
-            // must never wait on window creation.
-            snipping::create_window(app.handle())?;
+            // The snipping overlay is a second WebView2. Pre-create it after
+            // the main window has had time to paint, never on the startup path;
+            // the first snip creates it on demand if the user beats this timer.
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(2000));
+                    let inner = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        if let Err(err) = snipping::create_window(&inner) {
+                            eprintln!("alli: overlay pre-create failed: {err}");
+                        }
+                    });
+                });
+            }
             // Dev diagnostic: the overlay page acks each pass it painted.
             {
                 use tauri::Listener as _;

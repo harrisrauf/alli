@@ -81,6 +81,11 @@ pub fn start(app: &AppHandle) {
 }
 
 async fn start_inner(app: &AppHandle) -> Result<(), String> {
+    // The overlay is normally pre-created a moment after launch. If the user
+    // snips faster than that, create it now rather than failing the chord.
+    if app.get_webview_window(WINDOW_LABEL).is_none() {
+        create_window(app).map_err(|err| format!("could not create the overlay: {err}"))?;
+    }
     // Re-pressing the hotkey while the overlay is open would capture the
     // overlay itself; treat it as a no-op (Snipping Tool behaves the same).
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
