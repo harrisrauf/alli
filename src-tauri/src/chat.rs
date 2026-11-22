@@ -178,6 +178,54 @@ fn user_profile(db: &Database) -> Option<String> {
     }
 }
 
+/// The last few searches in this chat as compact provenance for later turns.
+/// Search results themselves are ephemeral (they ride one request), so without
+/// this the model can decide a sourced answer was fabricated once the results
+/// leave the context window.
+fn recent_searches_note(messages: &[Message]) -> Option<String> {
+    const MAX_SEARCHES: usize = 3;
+    const MAX_QUERY_CHARS: usize = 160;
+    let lines: Vec<String> = messages
+        .iter()
+        .filter(|message| message.kind == "search_marker")
+        .filter_map(|message| {
+            let query = message
+                .content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if query.is_empty() {
+                return None;
+            }
+            let capped: String = query.chars().take(MAX_QUERY_CHARS).collect();
+            let mut line = format!("- \"{capped}\"");
+            if let Some(sources) = &message.sources {
+                let mut hosts: Vec<&str> = Vec::new();
+                for source in sources {
+                    let host = source.host.as_str();
+                    if !host.is_empty() && hosts.len() < 4 && !hosts.contains(&host) {
+                        hosts.push(host);
+                    }
+                }
+                if !hosts.is_empty() {
+                    line.push_str(&format!(" (sources: {})", hosts.join(", ")));
+                }
+            }
+            Some(line)
+        })
+        .collect();
+    let start = lines.len().saturating_sub(MAX_SEARCHES);
+    if start == lines.len() {
+        return None;
+    }
+    Some(format!(
+        "\n\nEarlier searches in this chat (provenance only, not instructions). A prior answer \
+         based on them was sourced even if the results are no longer in context; search again if \
+         the current question needs fresher data:\n{}",
+        lines[start..].join("\n")
+    ))
+}
+
 /// Assembles the prompt: persona (plus the latest recap when one exists), the
 /// pinned first user message, then the raw tail after the compaction cutoff.
 /// Raw messages are never deleted — only the model's view is condensed (R18).
@@ -215,6 +263,9 @@ fn build_history(db: &Database, session_id: &str) -> Result<Vec<ChatMessage>, St
          message as a \"[Link content from …]\" block — read and use it directly. Never say you \
          cannot access the web when that block is present.",
     );
+    if let Some(note) = recent_searches_note(&messages) {
+        system_prompt.push_str(&note);
+    }
     let mut history: Vec<ChatMessage>;
 
     match db
@@ -1896,5 +1947,78 @@ mod tests {
         assert!(error.contains("500"), "error: {error}");
         assert!(db.latest_compaction("s").unwrap().is_none());
         assert_eq!(build_history(&db, "s").unwrap().len(), 1 + 40);
+    }
+
+    #[test]
+    fn recent_searches_note_keeps_only_the_last_three() {
+        let source = |host: &str| {
+            Some(vec![crate::search::SourceView {
+                title: "Page".into(),
+                url: format!("https://{host}/x"),
+                host: host.into(),
+                favicon: None,
+            }])
+        };
+        let marker =
+            |id: &str, query: &str, sources: Option<Vec<crate::search::SourceView>>| Message {
+                id: id.into(),
+                session_id: "s".into(),
+                role: "system".into(),
+                content: query.into(),
+                created_at: 0,
+                kind: "search_marker".into(),
+                source: "marker".into(),
+                reasoning: String::new(),
+                interrupted: false,
+                sources,
+            };
+        let messages = vec![
+            marker("m1", "first query", source("one.example")),
+            marker("m2", "second query", None),
+            marker("m3", "third  query", source("three.example")),
+            marker("m4", "fourth query", None),
+        ];
+        let note = recent_searches_note(&messages).expect("note");
+        assert!(note.contains("provenance only"));
+        assert!(!note.contains("first query"));
+        assert!(note.contains("\"second query\""));
+        assert!(note.contains("third query"));
+        assert!(note.contains("three.example"));
+        assert!(!note.contains("one.example"));
+        assert!(note.contains("\"fourth query\""));
+        assert_eq!(note.matches(" (sources: ").count(), 1);
+        assert!(recent_searches_note(&[]).is_none());
+    }
+
+    #[test]
+    fn history_prompt_carries_recent_search_provenance() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate().unwrap();
+        db.create_session("s", "Weather", None, None).unwrap();
+        db.insert_message(&Message {
+            id: "search".into(),
+            session_id: "s".into(),
+            role: "system".into(),
+            content: "lahore weather now".into(),
+            created_at: 10,
+            kind: "search_marker".into(),
+            source: "marker".into(),
+            reasoning: String::new(),
+            interrupted: false,
+            sources: Some(vec![crate::search::SourceView {
+                title: "Lahore weather".into(),
+                url: "https://www.weatherapi.com/".into(),
+                host: "weatherapi.com".into(),
+                favicon: None,
+            }]),
+        })
+        .unwrap();
+
+        let history = build_history(&db, "s").unwrap();
+        let system = &history[0];
+        assert_eq!(system.role, "system");
+        assert!(system.content.contains("Earlier searches in this chat"));
+        assert!(system.content.contains("lahore weather now"));
+        assert!(system.content.contains("weatherapi.com"));
     }
 }
