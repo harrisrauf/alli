@@ -7,6 +7,7 @@ use crate::secrets;
 use crate::AppState;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use tauri::Manager;
 use uuid::Uuid;
 
 const DEFAULT_TITLE: &str = "New chat";
@@ -508,43 +509,48 @@ pub fn stt_key_has() -> Result<bool, String> {
 // --- providers ------------------------------------------------------------
 
 #[tauri::command]
-pub fn providers_list(state: tauri::State<AppState>) -> Result<Vec<ProviderView>, String> {
-    let db = &state.db;
-    let entries = db
-        .list_settings_with_prefix("provider.")
-        .map_err(|err| err.to_string())?;
-    let default_id = db.get_setting("default.provider_id").ok().flatten();
+pub async fn providers_list(app: tauri::AppHandle) -> Result<Vec<ProviderView>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let db = &state.db;
+        let entries = db
+            .list_settings_with_prefix("provider.")
+            .map_err(|err| err.to_string())?;
+        let default_id = db.get_setting("default.provider_id").ok().flatten();
 
-    let mut map: BTreeMap<String, ProviderView> = BTreeMap::new();
-    for (key, value) in entries {
-        let Some(rest) = key.strip_prefix("provider.") else {
-            continue;
-        };
-        let Some((id, field)) = rest.rsplit_once('.') else {
-            continue;
-        };
-        let entry = map.entry(id.to_string()).or_insert_with(|| ProviderView {
-            id: id.to_string(),
-            label: id.to_string(),
-            base_url: String::new(),
-            has_key: false,
-            is_default: false,
-        });
-        match field {
-            "label" => entry.label = value,
-            "base_url" => entry.base_url = value,
-            _ => {}
+        let mut map: BTreeMap<String, ProviderView> = BTreeMap::new();
+        for (key, value) in entries {
+            let Some(rest) = key.strip_prefix("provider.") else {
+                continue;
+            };
+            let Some((id, field)) = rest.rsplit_once('.') else {
+                continue;
+            };
+            let entry = map.entry(id.to_string()).or_insert_with(|| ProviderView {
+                id: id.to_string(),
+                label: id.to_string(),
+                base_url: String::new(),
+                has_key: false,
+                is_default: false,
+            });
+            match field {
+                "label" => entry.label = value,
+                "base_url" => entry.base_url = value,
+                _ => {}
+            }
         }
-    }
 
-    Ok(map
-        .into_values()
-        .map(|mut view| {
-            view.is_default = Some(view.id.clone()) == default_id;
-            view.has_key = matches!(secrets::get_api_key(&view.id), Ok(Some(_)));
-            view
-        })
-        .collect())
+        Ok(map
+            .into_values()
+            .map(|mut view| {
+                view.is_default = Some(view.id.clone()) == default_id;
+                view.has_key = matches!(secrets::get_api_key(&view.id), Ok(Some(_)));
+                view
+            })
+            .collect())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -643,14 +649,19 @@ pub async fn models_fetch(
 /// The session list: history (sessions with messages) plus the current
 /// session even while it is still empty — the chat on screen is not history.
 #[tauri::command]
-pub fn sessions_list(
-    state: tauri::State<AppState>,
+pub async fn sessions_list(
+    app: tauri::AppHandle,
     current_session_id: Option<String>,
 ) -> Result<Vec<Session>, String> {
-    state
-        .db
-        .list_sessions(current_session_id.as_deref())
-        .map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .db
+            .list_sessions(current_session_id.as_deref())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -723,28 +734,33 @@ pub struct MessagePage {
 }
 
 #[tauri::command]
-pub fn messages_list(
-    state: tauri::State<AppState>,
+pub async fn messages_list(
+    app: tauri::AppHandle,
     session_id: String,
     limit: Option<usize>,
 ) -> Result<MessagePage, String> {
-    // A page larger than this is never useful and would let a bad caller make
-    // the database materialize an unbounded result set.
-    let limit = limit.map(|value| value.clamp(1, 500));
-    let (messages, has_more) = match limit {
-        Some(limit) => state
-            .db
-            .list_messages_page(&session_id, limit)
-            .map_err(|err| err.to_string())?,
-        None => (
-            state
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        // A page larger than this is never useful and would let a bad caller make
+        // the database materialize an unbounded result set.
+        let limit = limit.map(|value| value.clamp(1, 500));
+        let (messages, has_more) = match limit {
+            Some(limit) => state
                 .db
-                .list_messages(&session_id)
+                .list_messages_page(&session_id, limit)
                 .map_err(|err| err.to_string())?,
-            false,
-        ),
-    };
-    Ok(MessagePage { messages, has_more })
+            None => (
+                state
+                    .db
+                    .list_messages(&session_id)
+                    .map_err(|err| err.to_string())?,
+                false,
+            ),
+        };
+        Ok(MessagePage { messages, has_more })
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// `/export_transcript` (R34): writes the full raw transcript as Markdown to a
@@ -796,14 +812,19 @@ pub async fn transcript_export(
 }
 
 #[tauri::command]
-pub fn search_messages(
-    state: tauri::State<AppState>,
+pub async fn search_messages(
+    app: tauri::AppHandle,
     query: String,
 ) -> Result<Vec<SearchHit>, String> {
-    state
-        .db
-        .search_messages(&query, 50)
-        .map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .db
+            .search_messages(&query, 50)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 // --- skills (R25) ----------------------------------------------------------
@@ -815,8 +836,13 @@ pub struct SkillImportRequest {
 }
 
 #[tauri::command]
-pub fn skills_list(state: tauri::State<AppState>) -> Result<Vec<Skill>, String> {
-    state.db.list_skills().map_err(|err| err.to_string())
+pub async fn skills_list(app: tauri::AppHandle) -> Result<Vec<Skill>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.db.list_skills().map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Imports a skill from pasted text, a folder chosen in the native picker, or a
@@ -973,21 +999,26 @@ pub async fn attachments_pick(
 /// clipboard API is ever read). The sniff, not the claimed mime, decides the
 /// content type.
 #[tauri::command]
-pub fn attachments_add_image(
-    state: tauri::State<AppState>,
+pub async fn attachments_add_image(
+    app: tauri::AppHandle,
     bytes_base64: String,
     name: String,
 ) -> Result<Vec<crate::attachments::AttachmentInfo>, String> {
-    let bytes = decode_base64_capped(
-        &bytes_base64,
-        crate::attachments::MAX_IMAGE_BYTES + 64,
-        "the pasted image",
-    )?;
-    if bytes.is_empty() {
-        return Err("the pasted image was empty".into());
-    }
-    let item = crate::attachments::build_from_paste(&name, bytes)?;
-    state.attachments.push(item)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let bytes = decode_base64_capped(
+            &bytes_base64,
+            crate::attachments::MAX_IMAGE_BYTES + 64,
+            "the pasted image",
+        )?;
+        if bytes.is_empty() {
+            return Err("the pasted image was empty".into());
+        }
+        let item = crate::attachments::build_from_paste(&name, bytes)?;
+        state.attachments.push(item)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
