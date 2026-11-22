@@ -4047,7 +4047,7 @@ export class App {
       line.append(count);
     }
     if (phase === "searching" || phase === "sources") {
-      line.append(el("span", "search-card-pulse"));
+      title.classList.add("shimmer");
     }
     return line;
   }

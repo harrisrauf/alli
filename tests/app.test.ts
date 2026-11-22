@@ -255,6 +255,9 @@ describe("app", () => {
     expect(toggle.textContent).toContain("Searched the web");
     expect(toggle.textContent).toContain("rust async runtime");
     expect(toggle.textContent).toContain("3 sources");
+    expect(
+      toggle.querySelector<HTMLElement>(".search-card-title")!.classList.contains("shimmer"),
+    ).toBe(false);
 
     const list = root.querySelector<HTMLElement>('[data-testid="search-sources-search-1"]')!;
     expect(list.hidden).toBe(true);
@@ -290,6 +293,11 @@ describe("app", () => {
     expect(
       root.querySelector<HTMLElement>('[data-testid="live-search"]')!.textContent,
     ).toContain("Searching");
+    expect(
+      root
+        .querySelector<HTMLElement>('[data-testid="live-search"] .search-card-title')!
+        .classList.contains("shimmer"),
+    ).toBe(true);
     expect(root.textContent).toContain("tavily pricing");
 
     emitMockSearchState({
