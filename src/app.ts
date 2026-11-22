@@ -1775,6 +1775,9 @@ export class App {
     window.addEventListener("resize", () => {
       this.closeModelMenu();
       this.syncSurfaceScroll();
+      // The newly active surface may have been hidden while the reply was
+      // streaming; catch it up before the next paint.
+      this.flushStreamRender();
       // A layout switch hides one composer; re-measure the visible one so a
       // multi-line draft keeps its height without waiting for a keystroke.
       for (const input of this.inputs) {
@@ -2243,10 +2246,22 @@ export class App {
     }
   }
 
+  private jumpUpdateQueued = false;
+
+  /** The transcript surface the current window is showing (CSS breakpoint at
+   * 760px). Using the media query avoids the forced layout read `offsetParent`
+   * used to do on every streaming paint. */
+  private activeMessages(): HTMLElement {
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(min-width: 760px)").matches
+        ? this.expandedMessages
+        : this.compactMessages;
+    }
+    return this.expandedMessages.offsetParent ? this.expandedMessages : this.compactMessages;
+  }
+
   private updateJumpButton(): void {
-    const active = this.expandedMessages.offsetParent
-      ? this.expandedMessages
-      : this.compactMessages;
+    const active = this.activeMessages();
     const belowFold = active.scrollHeight - active.scrollTop - active.clientHeight > 120;
     const show = shouldOfferJump(
       this.streamingId !== null,
@@ -2257,8 +2272,19 @@ export class App {
     this.expandedJump.hidden = !show;
   }
 
+  /** Batches the jump-state read to the next frame instead of forcing a layout
+   * immediately after every streaming HTML write. */
+  private scheduleJumpUpdate(): void {
+    if (this.jumpUpdateQueued) return;
+    this.jumpUpdateQueued = true;
+    requestAnimationFrame(() => {
+      this.jumpUpdateQueued = false;
+      this.updateJumpButton();
+    });
+  }
+
   private scrollActiveToBottom(): void {
-    const active = this.expandedMessages.offsetParent ? this.expandedMessages : this.compactMessages;
+    const active = this.activeMessages();
     this.programmaticScrollAt = performance.now();
     active.scrollTop = active.scrollHeight;
     this.lastProgrammaticScrollTop = active.scrollTop;
@@ -2269,7 +2295,7 @@ export class App {
   /** A compact↔expanded switch reroutes the transcript: carry the reading
    * position across so the view does not jump. */
   private syncSurfaceScroll(): void {
-    const active = this.expandedMessages.offsetParent ? this.expandedMessages : this.compactMessages;
+    const active = this.activeMessages();
     const previous = this.lastActiveSurface;
     this.lastActiveSurface = active;
     if (!previous || previous === active) return;
@@ -2729,8 +2755,13 @@ export class App {
       this.revealedCounts.get(messageId) ?? 0,
     );
     const reasoning = this.reasoningBuffers.get(messageId) ?? "";
+    const active = this.activeMessages();
 
     for (const node of nodes) {
+      // The hidden layout parses the same HTML for nothing; it catches up on
+      // the next resize/stream completion. Both surfaces are still built when
+      // messages change, so switching never shows an empty transcript.
+      if (!active.contains(node)) continue;
       if (reasoning) {
         this.ensureThinkingBlock(node, messageId, reasoning);
       }
@@ -2741,7 +2772,7 @@ export class App {
 
     // Keep the jump affordance honest as the reply grows; the viewport
     // deliberately does not follow the live edge.
-    this.updateJumpButton();
+    this.scheduleJumpUpdate();
   }
 
   /** Non-fatal chat notices: a failure message goes to the error bar; a reload

@@ -384,43 +384,35 @@ describe("app", () => {
     await waitFor(() => send.getAttribute("aria-label") === "Send");
   });
 
-  it("paints each live delta into both layout containers", async () => {
+  it("paints each live delta into the active layout and catches the other up on completion", async () => {
     const { root } = await mount();
     root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
     await waitFor(() => root.querySelectorAll('[data-testid^="library-item-"]').length > 0);
 
     const compact = root.querySelector<HTMLElement>('[data-testid="compact-messages"]')!;
     const expanded = root.querySelector<HTMLElement>('[data-testid="expanded-messages"]')!;
-    let bothPaintedMidStream = false;
+    let activePaintedMidStream = false;
 
     const observer = new MutationObserver(() => {
       const send = root.querySelector<HTMLButtonElement>('[data-testid="compact-send"]')!;
       const stillStreaming = send.getAttribute("aria-label") === "Stop";
-      const compactText = compact.textContent ?? "";
-      const expandedText = expanded.textContent ?? "";
-      // Both surfaces must show the same live text while the stream runs — the
-      // bug this guards against only repainted the last-built (expanded) node.
-      if (
-        stillStreaming &&
-        compactText.includes("H") &&
-        expandedText.includes("H") &&
-        compactText === expandedText
-      ) {
-        bothPaintedMidStream = true;
+      // The hidden surface no longer parses the same HTML on every tick; the
+      // active one must still paint live.
+      if (stillStreaming && (compact.textContent ?? "").includes("H")) {
+        activePaintedMidStream = true;
       }
     });
     observer.observe(compact, { childList: true, subtree: true, characterData: true });
-    observer.observe(expanded, { childList: true, subtree: true, characterData: true });
 
     submitComposer(root, "hi");
     const send = root.querySelector<HTMLButtonElement>('[data-testid="compact-send"]')!;
-    // Wait until the stream is actually running before waiting for it to end —
+    // Wait until the stream is actually running before waiting for it to end -
     // the label is still "Send" for the moment between submit and first delta.
     await waitFor(() => root.textContent!.includes("Hello"));
     await waitFor(() => send.getAttribute("aria-label") === "Send");
     observer.disconnect();
 
-    expect(bothPaintedMidStream).toBe(true);
+    expect(activePaintedMidStream).toBe(true);
     expect(compact.textContent).toContain("mock backend!");
     expect(expanded.textContent).toContain("mock backend!");
   });
