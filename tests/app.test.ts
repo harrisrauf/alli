@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApp, type App } from "../src/app";
+import { createApp, liveSearchSuperseded, type App } from "../src/app";
 import {
   createMockBackend,
   emitMockCaptureState,
@@ -299,6 +299,34 @@ describe("app", () => {
       () =>
         root.querySelector('[data-testid="message-search-1"] .search-favicon img') !== null,
     );
+  });
+
+  it("drops the live search card when its persisted marker arrives", () => {
+    const assistant: Message = {
+      id: "assistant",
+      session_id: "s",
+      role: "assistant",
+      content: "answer",
+      created_at: 2,
+      kind: "normal",
+      source: "text",
+      reasoning: "",
+      interrupted: false,
+    };
+    const marker: Message = {
+      ...assistant,
+      id: "marker",
+      role: "system",
+      content: "gaza",
+      kind: "search_marker",
+      source: "marker",
+      created_at: 1,
+    };
+    const live = { messageId: "assistant", query: "gaza" };
+    expect(liveSearchSuperseded(live, [marker, assistant])).toBe(true);
+    expect(liveSearchSuperseded(live, [assistant])).toBe(false);
+    expect(liveSearchSuperseded({ ...live, query: "other" }, [marker, assistant])).toBe(false);
+    expect(liveSearchSuperseded(null, [marker, assistant])).toBe(false);
   });
 
   it("shows live search progress above the streaming reply", async () => {

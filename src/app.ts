@@ -2791,6 +2791,9 @@ export class App {
     if (!sessionId) return;
     try {
       const page = await this.fetchWindow(sessionId);
+      if (liveSearchSuperseded(this.liveSearch, page.messages)) {
+        this.liveSearch = null;
+      }
       this.store.set({ messages: page.messages, messagesHasMore: page.has_more });
     } catch {
       // A stale refresh is harmless; the next session open reloads anyway.
@@ -4586,6 +4589,26 @@ export class App {
 
 function bufferOr(content: string, buffer: string | undefined): string {
   return buffer ?? content;
+}
+
+/** The persisted search marker supersedes the transient live card. The marker
+ * sits just before the assistant row; the caller clears the live card in the
+ * same store update, so two search pills never render together. */
+export function liveSearchSuperseded(
+  live: { messageId: string; query: string } | null,
+  messages: Message[],
+): boolean {
+  if (!live) return false;
+  const assistantIndex = messages.findIndex((message) => message.id === live.messageId);
+  if (assistantIndex < 0) {
+    return messages.some(
+      (message) => message.kind === "search_marker" && message.content === live.query,
+    );
+  }
+  const start = Math.max(0, assistantIndex - 3);
+  return messages
+    .slice(start, assistantIndex)
+    .some((message) => message.kind === "search_marker" && message.content === live.query);
 }
 
 export function createApp(root: HTMLElement, backend: Backend): App {
