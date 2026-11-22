@@ -43,6 +43,34 @@ describe("markdown renderer", () => {
     expect(html).toContain('class="code-lang">ts');
   });
 
+  it("keeps an unregistered language label but renders it as plain text", () => {
+    const html = renderMarkdown("```zig\nconst x = 1;\n```");
+    expect(html).toContain('data-lang="zig"');
+    expect(html).toContain('class="code-lang">zig');
+    expect(html).not.toContain("hljs-keyword");
+  });
+
+  it("auto-detects small unlabeled blocks", () => {
+    const html = renderMarkdown("```\nconst x = 1;\n```");
+    expect(html).toContain("hljs-keyword");
+  });
+
+  it("does not grammar-scan large unlabeled blocks", () => {
+    const code = Array.from({ length: 240 }, (_, index) => `const value${index} = ${index};`).join(
+      "\n",
+    );
+    const html = renderMarkdown("```\n" + code + "\n```");
+    expect(html).toContain("value239");
+    expect(html).not.toContain("hljs-keyword");
+  });
+
+  it("escapes a hostile language label", () => {
+    const html = renderMarkdown('```"><img src=x onerror=alert(1)>\ncode\n```');
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("onerror");
+    expect(html).toContain('data-lang="text"');
+  });
+
   it("renders a copy control in the code pane header", () => {
     const html = renderMarkdown("```bash\necho hi\n```");
     expect(html).toContain('class="code-copy"');

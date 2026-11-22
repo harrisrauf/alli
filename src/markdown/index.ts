@@ -18,20 +18,51 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** Auto-detection is a full grammar scan: measured at 69 ms for 4 KB and 251 ms
+ * for 16 KB, right as a reply finishes. Keep it for small unlabeled snippets
+ * only, and never scan the whole common grammar set. */
+const AUTO_DETECT_MAX_CHARS = 2000;
+/** Above this, even an explicit language renders as plain text; the pane keeps
+ * its label, and a 48 KB highlight would otherwise block the UI for ~80 ms. */
+const MAX_HIGHLIGHT_CHARS = 32 * 1024;
+const AUTO_LANGUAGES = [
+  "javascript",
+  "typescript",
+  "python",
+  "rust",
+  "json",
+  "bash",
+  "html",
+  "css",
+  "sql",
+  "go",
+  "java",
+  "cpp",
+  "csharp",
+  "yaml",
+  "markdown",
+];
+
 /** A CLI-like pane: dots, language flair, body. Static markup only. */
 function codeBlockHtml(text: string, lang: string | undefined, highlight: boolean): string {
-  const requested = (lang ?? "").split(/\s+/)[0];
-  const language = requested && hljs.getLanguage(requested) ? requested : "";
-  const label = language || "text";
-  const code = highlight
-    ? language
-      ? hljs.highlight(text, { language }).value
-      : hljs.highlightAuto(text).value
-    : escapeHtml(text);
+  const requested = (lang ?? "").split(/\s+/)[0].toLowerCase();
+  const known = requested ? hljs.getLanguage(requested) : undefined;
+  // Unknown languages still label the fence. The label is model-derived, so
+  // only a short identifier is allowed through before it is escaped.
+  const label = /^[a-z0-9+#._-]{1,32}$/.test(requested) ? requested : "text";
+  const code =
+    !highlight || text.length > MAX_HIGHLIGHT_CHARS
+      ? escapeHtml(text)
+      : known
+        ? hljs.highlight(text, { language: requested }).value
+        : !requested && text.length <= AUTO_DETECT_MAX_CHARS
+          ? hljs.highlightAuto(text, AUTO_LANGUAGES).value
+          : escapeHtml(text);
+  const safeLabel = escapeHtml(label);
   return (
-    `<div class="code-block" data-lang="${label}">` +
+    `<div class="code-block" data-lang="${safeLabel}">` +
     `<div class="code-head"><span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>` +
-    `<span class="code-meta"><span class="code-lang">${label}</span>` +
+    `<span class="code-meta"><span class="code-lang">${safeLabel}</span>` +
     `<button class="code-copy" type="button">Copy</button></span></div>` +
     `<pre><code class="hljs">${code}</code></pre></div>`
   );
