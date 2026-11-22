@@ -42,7 +42,7 @@ futures-util = "0.3.34"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 base64 = "0.22"
 tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "time", "sync"] }
-reqwest = { version = "0.13.5", features = ["json", "stream", "multipart"] }
+reqwest = { version = "0.13.5", features = ["json", "stream", "multipart", "gzip", "brotli"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
@@ -64,3 +64,4 @@ opt-level = 2
 [dev-dependencies]
 proptest = "1"
 wiremock = "0.6.5"
+flate2 = "1"

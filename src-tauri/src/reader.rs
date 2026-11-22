@@ -22,14 +22,22 @@ async fn fetch_text_with_timeout(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<String, String> {
+    // One deadline for the whole fetch, redirects included: a chain of slow
+    // hops must not multiply the budget (five redirects used to mean five
+    // full timeouts before the user's message could leave).
+    let deadline = std::time::Instant::now() + timeout;
     let mut current = reqwest::Url::parse(url).map_err(|_| "enter a valid URL".to_string())?;
     for _hop in 0..=MAX_REDIRECTS {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err("the fetch timed out".into());
+        }
         // Every hop is checked: an open redirect must not become a way into
         // this machine's own services (the block is then sent to the provider).
         crate::http::ensure_public_url(&current).await?;
         let response = crate::http::reader_client()?
             .get(current.clone())
-            .timeout(timeout)
+            .timeout(remaining)
             .header(
                 "Accept",
                 "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5",
@@ -255,33 +263,38 @@ pub fn link_block(url: &str, text: &str) -> String {
 /// Fetches the URLs found in a user message (at most `MAX_LINKS_PER_TURN`) and
 /// returns framed blocks for the turn. Explicit http(s) URLs always report why
 /// they could not be read; scheme-less guesses that fail are skipped silently
-/// (the token may not have been a URL at all).
+/// (the token may not have been a URL at all). Links are fetched together, so
+/// two shares wait for the slower page instead of one after the other.
 pub async fn collect_link_blocks(text: &str) -> Vec<String> {
     let urls = extract_urls(text);
-    let mut blocks = Vec::new();
-    for url in urls.into_iter().take(MAX_LINKS_PER_TURN) {
+    let fetches = urls.into_iter().take(MAX_LINKS_PER_TURN).map(|url| {
         let explicit = text.contains(url.as_str());
-        let block = match fetch_text_with_timeout(&url, MAX_LINK_BYTES, LINK_FETCH_TIMEOUT).await {
-            Ok(body) => {
-                let readable = extract_readable(&body);
-                let capped: String = readable.chars().take(MAX_LINK_CHARS).collect();
-                if capped.trim().is_empty() {
-                    format!("[Link {url} contained no readable text]")
-                } else {
-                    link_block(&url, &capped)
+        async move {
+            match fetch_text_with_timeout(&url, MAX_LINK_BYTES, LINK_FETCH_TIMEOUT).await {
+                Ok(body) => {
+                    let readable = extract_readable(&body);
+                    let capped: String = readable.chars().take(MAX_LINK_CHARS).collect();
+                    Some(if capped.trim().is_empty() {
+                        format!("[Link {url} contained no readable text]")
+                    } else {
+                        link_block(&url, &capped)
+                    })
+                }
+                Err(err) => {
+                    if explicit {
+                        Some(format!("[Could not read {url}: {err}]"))
+                    } else {
+                        None
+                    }
                 }
             }
-            Err(err) => {
-                if explicit {
-                    format!("[Could not read {url}: {err}]")
-                } else {
-                    continue;
-                }
-            }
-        };
-        blocks.push(block);
-    }
-    blocks
+        }
+    });
+    futures_util::future::join_all(fetches)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 #[cfg(test)]
@@ -384,6 +397,57 @@ mod tests {
         let blocks = collect_link_blocks("see http://127.0.0.1:1/dead").await;
         assert_eq!(blocks.len(), 1);
         assert!(blocks[0].starts_with("[Could not read http://127.0.0.1:1/dead"));
+    }
+
+    #[tokio::test]
+    async fn compressed_pages_are_decoded() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        crate::http::set_allow_local_fetch(true);
+        let server = MockServer::start().await;
+        let page = "<html><body><p>Compressed text arrives readable.</p></body></html>";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(page.as_bytes()).unwrap();
+        let gzipped = encoder.finish().unwrap();
+        Mock::given(method("GET"))
+            .and(path("/gz"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-encoding", "gzip")
+                    .set_body_raw(gzipped, "text/html"),
+            )
+            .mount(&server)
+            .await;
+
+        let text = fetch_text(&format!("{}/gz", server.uri()), 64 * 1024)
+            .await
+            .unwrap();
+        assert!(text.contains("Compressed text arrives readable."));
+    }
+
+    #[tokio::test]
+    async fn two_links_come_back_in_message_order() {
+        crate::http::set_allow_local_fetch(true);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/first"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<p>first page</p>"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/second"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<p>second page</p>"))
+            .mount(&server)
+            .await;
+
+        let first = format!("{}/first", server.uri());
+        let second = format!("{}/second", server.uri());
+        let blocks = collect_link_blocks(&format!("read {first} and {second}")).await;
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].contains(&first) && blocks[0].contains("first page"));
+        assert!(blocks[1].contains(&second) && blocks[1].contains("second page"));
     }
 
     /// Live reader smoke: fetches a real page with browser-like headers and
