@@ -252,6 +252,8 @@ export interface Backend {
   messageEditResubmit(messageId: string, text: string): Promise<Message>;
 
   windowHide(): Promise<void>;
+  /** The first frame is painted; the backend shows the launch window. */
+  uiReady(): Promise<void>;
   windowExpand(): Promise<void>;
   windowToggleSize(): Promise<void>;
   windowPinSet(pinned: boolean): Promise<void>;

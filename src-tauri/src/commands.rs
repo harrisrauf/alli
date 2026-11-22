@@ -158,6 +158,13 @@ pub fn window_hide(app: tauri::AppHandle) -> Result<(), String> {
     crate::windows::hide_compact(&app).map_err(|err| err.to_string())
 }
 
+/// The frontend painted its first frame; the backend shows the launch window
+/// now (startup handshake, replacing the fixed setup delay).
+#[tauri::command]
+pub fn ui_ready(app: tauri::AppHandle) {
+    crate::windows::mark_ui_ready(&app);
+}
+
 // --- capture (R21-R23, F4) --------------------------------------------------
 
 #[derive(Serialize)]

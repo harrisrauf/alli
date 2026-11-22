@@ -644,6 +644,7 @@ export function createMockBackend(
     },
 
     async windowHide() {},
+    async uiReady() {},
     async windowExpand() {},
     async windowToggleSize() {},
     async windowPinSet() {},

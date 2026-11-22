@@ -209,6 +209,7 @@ pub fn run() {
             commands::window_expand,
             commands::window_toggle_size,
             commands::window_hide,
+            commands::ui_ready,
             commands::hotkey_set,
             commands::app_version,
             commands::update_ready,
@@ -318,13 +319,12 @@ pub fn run() {
             windows::restore_geometry(app.handle())?;
 
             // An explicit launch (desktop shortcut, Start menu, a second
-            // launch handled by single-instance) opens expanded; the marked
-            // login launch (`--autostart`) stays silently in the tray. This
-            // runs after restore_geometry, which re-applies the compact
-            // size constraints.
+            // launch handled by single-instance) opens expanded, but only once
+            // the frontend has painted. The transparent window must never show
+            // an empty frame, and setup must never sleep waiting for WebView2.
+            // The marked login launch (`--autostart`) stays silently in the tray.
             if !std::env::args().any(|arg| arg == "--autostart") {
-                let _ = windows::launch_expanded(app.handle());
-                let _ = app.emit(hotkey::CHORD_EVENT, ());
+                windows::queue_launch_when_ready(app.handle());
             }
             Ok(())
         })

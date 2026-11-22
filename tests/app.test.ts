@@ -220,6 +220,16 @@ describe("app", () => {
     expect(root.textContent).toContain("hello there");
   });
 
+  it("signals the first frame so the launch window can show", async () => {
+    const backend = createMockBackend();
+    let readyCalls = 0;
+    backend.uiReady = async () => {
+      readyCalls += 1;
+    };
+    await mountWith(backend);
+    expect(readyCalls).toBe(1);
+  });
+
   it("renders a search card with sources and expands it in place", async () => {
     const { root, app } = await mount();
     root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();

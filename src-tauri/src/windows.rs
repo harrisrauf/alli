@@ -5,6 +5,15 @@
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Startup show handshake: the frontend marks its first paint, and the window
+/// is shown only then (with a fallback). This keeps the transparent window from
+/// flashing empty and keeps `setup` off the critical path.
+static UI_READY: AtomicBool = AtomicBool::new(false);
+static LAUNCH_PENDING: AtomicBool = AtomicBool::new(false);
+const LAUNCH_FALLBACK_MS: u64 = 1500;
+
 /// Compact-window bounds (SPEC R5). Every launch opens at exactly
 /// `DEFAULT_COMPACT`×`DEFAULT_COMPACT`; resizing is session-only.
 const COMPACT_MIN: u32 = 400;
@@ -305,85 +314,88 @@ pub fn allow_capture_permissions(app: &AppHandle) {
     };
 
     let app = app.clone();
-    // Dispatch the registration on the main thread; a second attempt a moment
-    // later covers a WebView2 controller that is still starting. Duplicate
-    // registrations are harmless (both set the same state).
-    for delay_ms in [0u64, 1000] {
-        if delay_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        }
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let Some(window) = handle.get_webview_window(MAIN_WINDOW) else {
-                eprintln!("alli: permission attach: main window not found");
-                return;
-            };
-            let result = window.with_webview(move |webview| unsafe {
-                eprintln!("alli: permission attach: closure ran");
-                let controller = webview.controller();
-                match controller.CoreWebView2() {
-                    Ok(core) => {
-                        let handler =
-                            webview2_com::PermissionRequestedEventHandler::create(Box::new(
-                                |_sender, args| {
-                                    if let Some(args) = args {
-                                        let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
-                                        let mut uri = windows::core::PWSTR::default();
-                                        let kind_ok = args.PermissionKind(&mut kind).is_ok();
-                                        let _ = args.Uri(&mut uri);
-                                        let uri_text = if uri.is_null() {
-                                            String::new()
-                                        } else {
-                                            uri.to_string().unwrap_or_default()
-                                        };
-                                        let allowed_origin = permission_origin_allowed(&uri_text);
-                                        eprintln!(
-                                            "alli: webview permission requested kind={:?} uri={uri_text} origin_ok={allowed_origin}",
-                                            kind.0
-                                        );
-                                        if kind_ok
-                                            && allowed_origin
-                                            && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                                                || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA)
-                                        {
-                                            match args
-                                                .SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)
+    // The retry sleeps for a second between attach attempts. Doing that on the
+    // caller used to block Tauri's setup (and therefore the window show) for a
+    // full second. The attach itself is dispatched to the main thread, so the
+    // wait belongs on a worker.
+    std::thread::spawn(move || {
+        for delay_ms in [0u64, 1000] {
+            if delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let Some(window) = handle.get_webview_window(MAIN_WINDOW) else {
+                    eprintln!("alli: permission attach: main window not found");
+                    return;
+                };
+                let result = window.with_webview(move |webview| unsafe {
+                    eprintln!("alli: permission attach: closure ran");
+                    let controller = webview.controller();
+                    match controller.CoreWebView2() {
+                        Ok(core) => {
+                            let handler =
+                                webview2_com::PermissionRequestedEventHandler::create(Box::new(
+                                    |_sender, args| {
+                                        if let Some(args) = args {
+                                            let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+                                            let mut uri = windows::core::PWSTR::default();
+                                            let kind_ok = args.PermissionKind(&mut kind).is_ok();
+                                            let _ = args.Uri(&mut uri);
+                                            let uri_text = if uri.is_null() {
+                                                String::new()
+                                            } else {
+                                                uri.to_string().unwrap_or_default()
+                                            };
+                                            let allowed_origin = permission_origin_allowed(&uri_text);
+                                            eprintln!(
+                                                "alli: webview permission requested kind={:?} uri={uri_text} origin_ok={allowed_origin}",
+                                                kind.0
+                                            );
+                                            if kind_ok
+                                                && allowed_origin
+                                                && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                                                    || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA)
                                             {
-                                                Ok(()) => eprintln!(
-                                                    "alli: webview permission allowed"
-                                                ),
-                                                Err(err) => eprintln!(
-                                                    "alli: webview permission allow failed: {err}"
-                                                ),
+                                                match args
+                                                    .SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)
+                                                {
+                                                    Ok(()) => eprintln!(
+                                                        "alli: webview permission allowed"
+                                                    ),
+                                                    Err(err) => eprintln!(
+                                                        "alli: webview permission allow failed: {err}"
+                                                    ),
+                                                }
                                             }
                                         }
-                                    }
-                                    Ok(())
-                                },
-                            ));
-                        let mut token = 0;
-                        match core.add_PermissionRequested(&handler, &mut token) {
-                            Ok(()) => {
-                                // The registration holds its own reference; leaking one
-                                // more handler is intentional so it outlives this closure.
-                                std::mem::forget(handler);
-                                eprintln!("alli: permission attach: registered");
-                            }
-                            Err(err) => {
-                                eprintln!("alli: could not register permission handler: {err}");
+                                        Ok(())
+                                    },
+                                ));
+                            let mut token = 0;
+                            match core.add_PermissionRequested(&handler, &mut token) {
+                                Ok(()) => {
+                                    // The registration holds its own reference; leaking one
+                                    // more handler is intentional so it outlives this closure.
+                                    std::mem::forget(handler);
+                                    eprintln!("alli: permission attach: registered");
+                                }
+                                Err(err) => {
+                                    eprintln!("alli: could not register permission handler: {err}");
+                                }
                             }
                         }
+                        Err(err) => {
+                            eprintln!("alli: permission attach: CoreWebView2 unavailable: {err}");
+                        }
                     }
-                    Err(err) => {
-                        eprintln!("alli: permission attach: CoreWebView2 unavailable: {err}");
-                    }
+                });
+                if let Err(err) = result {
+                    eprintln!("alli: permission attach: with_webview failed: {err}");
                 }
             });
-            if let Err(err) = result {
-                eprintln!("alli: permission attach: with_webview failed: {err}");
-            }
-        });
-    }
+        }
+    });
 }
 
 /// What pressing the summon chord (or clicking the tray icon) should do.
@@ -474,6 +486,55 @@ pub fn expand(app: &AppHandle) -> tauri::Result<()> {
 /// expanded mode without touching saved compact geometry. A cold start has no
 /// compact rect to save yet — `expand()` would overwrite the remembered
 /// position with the pre-show default.
+/// Queues the explicit-launch show until the frontend has painted its first
+/// frame, with a fallback for a page that never signals. Autostart launches do
+/// not call this and stay hidden in the tray.
+pub fn queue_launch_when_ready(app: &AppHandle) {
+    LAUNCH_PENDING.store(true, Ordering::SeqCst);
+    // The page may have signalled before setup reached this point.
+    reveal_if_ready(app);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(LAUNCH_FALLBACK_MS));
+        let inner = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            // A frontend that never signalled still gets a window after the
+            // same grace period the old fixed delay provided.
+            UI_READY.store(true, Ordering::SeqCst);
+            reveal_if_ready(&inner);
+        });
+    });
+}
+
+/// The frontend painted its first frame. Called through the `ui_ready` command.
+pub fn mark_ui_ready(app: &AppHandle) {
+    UI_READY.store(true, Ordering::SeqCst);
+    reveal_if_ready(app);
+}
+
+fn reveal_if_ready(app: &AppHandle) {
+    let Some(win) = compact_window(app) else {
+        return;
+    };
+    let ready = UI_READY.load(Ordering::SeqCst);
+    let pending = LAUNCH_PENDING.load(Ordering::SeqCst);
+    let visible = win.is_visible().unwrap_or(false);
+    if !should_reveal(ready, pending, visible) {
+        // A tray/summon show beat the handshake: the window is already up.
+        if pending && visible {
+            LAUNCH_PENDING.store(false, Ordering::SeqCst);
+        }
+        return;
+    }
+    LAUNCH_PENDING.store(false, Ordering::SeqCst);
+    let _ = launch_expanded(app);
+    let _ = app.emit(crate::hotkey::CHORD_EVENT, ());
+}
+
+fn should_reveal(ready: bool, pending: bool, visible: bool) -> bool {
+    ready && pending && !visible
+}
+
 pub fn launch_expanded(app: &AppHandle) -> tauri::Result<()> {
     let Some(win) = compact_window(app) else {
         return Ok(());
@@ -617,6 +678,14 @@ pub fn restore_geometry(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launch_handshake_waits_for_paint_and_a_pending_launch() {
+        assert!(should_reveal(true, true, false));
+        assert!(!should_reveal(false, true, false));
+        assert!(!should_reveal(true, false, false));
+        assert!(!should_reveal(true, true, true));
+    }
 
     #[test]
     fn hardware_permissions_are_limited_to_allis_own_origin() {

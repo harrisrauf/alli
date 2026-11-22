@@ -460,6 +460,9 @@ export class App {
     await Promise.all([this.refreshProviders(), this.refreshSkills(), this.refreshSessions()]);
     await this.openMostRecentSession();
     this.render();
+    // Show the launch window only now: the first frame is painted, so the
+    // transparent window never flashes empty (the backend has a fallback).
+    void this.backend.uiReady();
   }
 
   /** Credential presence only drives the Settings "Remove" buttons, so the two

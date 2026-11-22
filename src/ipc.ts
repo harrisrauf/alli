@@ -92,6 +92,7 @@ export const tauriBackend: Backend = {
     invoke<Message>("message_edit_resubmit", { messageId, text }),
 
   windowHide: () => invoke("window_hide"),
+  uiReady: () => invoke("ui_ready"),
   windowExpand: () => invoke("window_expand"),
   windowToggleSize: () => invoke("window_toggle_size"),
   windowPinSet: (pinned) => invoke("window_pin_set", { pinned }),
