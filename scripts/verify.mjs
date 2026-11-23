@@ -19,6 +19,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const steps = [
   { label: "Frontend build (tsc + vite)", cmd: "npm run build", cwd: root },
+  { label: "Frontend size budget", cmd: "node scripts/check-size.mjs", cwd: root },
   { label: "Frontend tests (vitest)", cmd: "npm test", cwd: root },
   { label: "Rust format", cmd: "cargo fmt --check", cwd: join(root, "src-tauri") },
   { label: "Rust clippy", cmd: "cargo clippy --all-targets -- -D warnings", cwd: join(root, "src-tauri") },
