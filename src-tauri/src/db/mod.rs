@@ -35,6 +35,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20261121000000_message_sources",
         include_str!("migrations/20261121000000_message_sources.sql"),
     ),
+    (
+        "20261123000000_fts_explicit_update",
+        include_str!("migrations/20261123000000_fts_explicit_update.sql"),
+    ),
 ];
 
 pub(crate) fn now_ms() -> i64 {
@@ -477,7 +481,44 @@ impl Database {
 
     /// Updates both the answer text and the reasoning text; callers that only
     /// have one of the two pass through the current value of the other.
+    /// Final content update. FTS is reindexed explicitly here (the UPDATE
+    /// trigger was dropped so streaming persists do not re-tokenize the whole
+    /// growing reply on every tick).
     pub fn update_message(&self, id: &str, content: &str, reasoning: &str) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().expect("database lock poisoned");
+        let previous: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT rowid, content FROM messages WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let transaction = conn.unchecked_transaction()?;
+        transaction.execute(
+            "UPDATE messages SET content = ?2, reasoning = ?3 WHERE id = ?1",
+            params![id, content, reasoning],
+        )?;
+        if let Some((rowid, old_content)) = previous {
+            transaction.execute(
+                "INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', ?1, ?2)",
+                params![rowid, old_content],
+            )?;
+            transaction.execute(
+                "INSERT INTO messages_fts(rowid, content) VALUES (?1, ?2)",
+                params![rowid, content],
+            )?;
+        }
+        transaction.commit()
+    }
+
+    /// Streaming persist: update the row without touching FTS on every tick.
+    /// The caller's final `update_message` reindexes once.
+    pub fn update_message_streaming(
+        &self,
+        id: &str,
+        content: &str,
+        reasoning: &str,
+    ) -> rusqlite::Result<()> {
         let conn = self.conn.lock().expect("database lock poisoned");
         conn.execute(
             "UPDATE messages SET content = ?2, reasoning = ?3 WHERE id = ?1",
@@ -692,6 +733,23 @@ mod tests {
         db.set_setting("window.pin", "true").unwrap();
         assert_eq!(db.get_setting("window.pin").unwrap(), Some("true".into()));
         assert_eq!(db.get_setting("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn streaming_updates_index_only_on_finalize() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate().unwrap();
+        db.create_session("s", "Search", None, None).unwrap();
+        db.insert_message(&message("m", "s", "assistant", "draft one", 1))
+            .unwrap();
+        assert_eq!(db.search_messages("draft", 10).unwrap().len(), 1);
+
+        db.update_message_streaming("m", "draft two", "").unwrap();
+        assert!(db.search_messages("two", 10).unwrap().is_empty());
+
+        db.update_message("m", "final text", "").unwrap();
+        assert_eq!(db.search_messages("final", 10).unwrap().len(), 1);
+        assert!(db.search_messages("draft", 10).unwrap().is_empty());
     }
 
     #[test]

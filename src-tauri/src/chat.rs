@@ -817,9 +817,10 @@ pub fn start_generation_with(
                         let thinking = reasoning_for_closure
                             .lock()
                             .expect("reasoning lock poisoned");
-                        let _ = state
-                            .db
-                            .update_message(&persist_id, &accumulator, &thinking);
+                        let _ =
+                            state
+                                .db
+                                .update_message_streaming(&persist_id, &accumulator, &thinking);
                     }
                     since_persist = 0;
                     last_persist = Instant::now();
