@@ -708,6 +708,14 @@ pub fn start_generation_with(
         let reasoning_for_closure = reasoning.clone();
         let mut since_persist = 0u32;
         let mut last_persist = Instant::now();
+        // The UI paints at 45-120 ms; emitting every provider chunk is wasted IPC.
+        // Coalesce for 30 ms, but flush the first chunk immediately so the reply
+        // starts typing with no perceptible delay, and flush the tail on Done.
+        const DELTA_COALESCE: Duration = Duration::from_millis(30);
+        let mut pending_delta = String::new();
+        let mut pending_reasoning = String::new();
+        let mut last_delta_emit: Option<Instant> = None;
+        let mut last_reasoning_emit: Option<Instant> = None;
 
         // Compaction runs after the reply settles (see maybe_compact_after_turn),
         // not before the provider request: the next send should not wait on a
@@ -739,30 +747,67 @@ pub fn start_generation_with(
                 match chunk {
                     StreamChunk::Delta(text) => {
                         accumulator.push_str(&text);
-                        let _ = emit_app.emit(
-                            "stream:delta",
-                            StreamDelta {
-                                message_id: emit_id.clone(),
-                                session_id: emit_session.clone(),
-                                text,
-                            },
-                        );
+                        pending_delta.push_str(&text);
+                        let due = last_delta_emit.is_none_or(|at| at.elapsed() >= DELTA_COALESCE);
+                        if due {
+                            let batch = std::mem::take(&mut pending_delta);
+                            let _ = emit_app.emit(
+                                "stream:delta",
+                                StreamDelta {
+                                    message_id: emit_id.clone(),
+                                    session_id: emit_session.clone(),
+                                    text: batch,
+                                },
+                            );
+                            last_delta_emit = Some(Instant::now());
+                        }
                     }
                     StreamChunk::Reasoning(text) => {
                         reasoning_for_closure
                             .lock()
                             .expect("reasoning lock poisoned")
                             .push_str(&text);
-                        let _ = emit_app.emit(
-                            "stream:reasoning",
-                            StreamDelta {
-                                message_id: emit_id.clone(),
-                                session_id: emit_session.clone(),
-                                text,
-                            },
-                        );
+                        pending_reasoning.push_str(&text);
+                        let due =
+                            last_reasoning_emit.is_none_or(|at| at.elapsed() >= DELTA_COALESCE);
+                        if due {
+                            let batch = std::mem::take(&mut pending_reasoning);
+                            let _ = emit_app.emit(
+                                "stream:reasoning",
+                                StreamDelta {
+                                    message_id: emit_id.clone(),
+                                    session_id: emit_session.clone(),
+                                    text: batch,
+                                },
+                            );
+                            last_reasoning_emit = Some(Instant::now());
+                        }
                     }
-                    StreamChunk::Done => return,
+                    StreamChunk::Done => {
+                        if !pending_delta.is_empty() {
+                            let batch = std::mem::take(&mut pending_delta);
+                            let _ = emit_app.emit(
+                                "stream:delta",
+                                StreamDelta {
+                                    message_id: emit_id.clone(),
+                                    session_id: emit_session.clone(),
+                                    text: batch,
+                                },
+                            );
+                        }
+                        if !pending_reasoning.is_empty() {
+                            let batch = std::mem::take(&mut pending_reasoning);
+                            let _ = emit_app.emit(
+                                "stream:reasoning",
+                                StreamDelta {
+                                    message_id: emit_id.clone(),
+                                    session_id: emit_session.clone(),
+                                    text: batch,
+                                },
+                            );
+                        }
+                        return;
+                    }
                 }
 
                 since_persist += 1;
