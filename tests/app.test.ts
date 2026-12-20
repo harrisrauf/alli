@@ -445,6 +445,19 @@ describe("app", () => {
     expect(expanded.textContent).toContain("mock backend!");
   });
 
+  it("asks the backend to compact after a reply settles", async () => {
+    const { root, backend, app } = await mount();
+    root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
+    await waitFor(() => root.querySelectorAll('[data-testid^="library-item-"]').length > 0);
+    const compact = vi.spyOn(backend, "chatMaybeCompact");
+    submitComposer(root, "hi");
+    const send = root.querySelector<HTMLButtonElement>('[data-testid="compact-send"]')!;
+    await waitFor(() => root.textContent!.includes("mock backend!"));
+    await waitFor(() => send.getAttribute("aria-label") === "Send");
+    await waitFor(() => compact.mock.calls.length > 0);
+    expect(compact).toHaveBeenCalledWith(app.store.get().currentSessionId);
+  });
+
   it("hides the window on Escape", async () => {
     const { backend } = await mount();
     const hide = vi.spyOn(backend, "windowHide");

@@ -210,6 +210,7 @@ pub fn run() {
             commands::window_toggle_size,
             commands::window_hide,
             commands::ui_ready,
+            commands::chat_maybe_compact,
             commands::hotkey_set,
             commands::app_version,
             commands::update_ready,

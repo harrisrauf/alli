@@ -2859,6 +2859,7 @@ export class App {
       );
       this.store.set({ messages, streamingMessageId: this.streamingId });
       void this.refreshSessions();
+      void this.backend.chatMaybeCompact(sessionId);
       return;
     }
 
@@ -2894,6 +2895,8 @@ export class App {
     );
     this.store.set({ messages, streamingMessageId: null });
     void this.refreshSessions();
+    const sessionId = messages.find((message) => message.id === messageId)?.session_id;
+    if (sessionId) void this.backend.chatMaybeCompact(sessionId);
   }
 
   private onStreamError(

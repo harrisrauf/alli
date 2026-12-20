@@ -598,6 +598,7 @@ export function createMockBackend(
         }
       }
     },
+    async chatMaybeCompact() {},
     async messageRegenerate(messageId) {
       for (const [sessionId, list] of messages) {
         const index = list.findIndex((m) => m.id === messageId);

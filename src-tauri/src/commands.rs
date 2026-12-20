@@ -119,6 +119,13 @@ pub fn hotkey_set(
     Ok(chord)
 }
 
+/// Called by the frontend when a reply settles; condenses older context in the
+/// background when the next prompt would cross the compaction threshold.
+#[tauri::command]
+pub fn chat_maybe_compact(app: tauri::AppHandle, session_id: String) {
+    crate::chat::maybe_compact_after_turn(&app, &session_id);
+}
+
 #[tauri::command]
 pub fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()

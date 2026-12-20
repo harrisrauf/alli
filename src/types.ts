@@ -256,6 +256,8 @@ export interface Backend {
 
   messageSend(sessionId: string, text: string, skillId?: string): Promise<Message>;
   messageStop(messageId: string): Promise<void>;
+  /** The reply settled; the backend compacts older context in the background. */
+  chatMaybeCompact(sessionId: string): Promise<void>;
   messageRegenerate(messageId: string): Promise<Message>;
   messageEditResubmit(messageId: string, text: string): Promise<Message>;
 

@@ -709,56 +709,10 @@ pub fn start_generation_with(
         let mut since_persist = 0u32;
         let mut last_persist = Instant::now();
 
-        // Between-turn compaction (never during a stream): when the prompt we
-        // are about to send crosses the fixed token threshold, condense the
-        // oldest range first and rebuild the history from the fresh recap.
+        // Compaction runs after the reply settles (see maybe_compact_after_turn),
+        // not before the provider request: the next send should not wait on a
+        // second model call.
         let mut history = history;
-        if let Some(state) = emit_app.try_state::<crate::AppState>() {
-            let enabled = state.db.get_setting("chat.compact_enabled").ok().flatten()
-                != Some("false".to_string());
-            if enabled {
-                let threshold = state
-                    .db
-                    .get_setting("chat.compact_threshold_tokens")
-                    .ok()
-                    .flatten()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .map(context::normalize_threshold_tokens)
-                    .unwrap_or(context::DEFAULT_COMPACT_THRESHOLD_TOKENS);
-                let estimated = match history.split_first() {
-                    Some((system, rest)) => context::estimate_prompt(&system.content, rest),
-                    None => 0,
-                };
-                if context::needs_compaction(estimated, threshold) {
-                    match compact_session(&state.db, &target, &session_id_owned).await {
-                        Ok(Some(_)) => {
-                            let _ = emit_app.emit(
-                                "chat:notice",
-                                ChatNotice {
-                                    session_id: session_id_owned.clone(),
-                                    message: None,
-                                    reload: true,
-                                },
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(message) => {
-                            let _ = emit_app.emit(
-                                "chat:notice",
-                                ChatNotice {
-                                    session_id: session_id_owned.clone(),
-                                    message: Some(format!(
-                                        "Couldn't condense older messages: {message}. Will retry next turn."
-                                    )),
-                                    reload: false,
-                                },
-                            );
-                        }
-                    }
-                    history = build_history(&state.db, &session_id_owned).unwrap_or(history);
-                }
-            }
-        }
 
         // A `/skill` invocation rides this turn as turn-local system
         // instructions (applied after any compaction rebuild — R25).
@@ -1621,6 +1575,90 @@ pub fn continue_with_search(
             images: Vec::new(),
         },
     )
+}
+
+/// One compaction at a time; cleared by the guard on every exit path.
+static COMPACTING: AtomicBool = AtomicBool::new(false);
+
+struct CompactionGuard;
+
+impl Drop for CompactionGuard {
+    fn drop(&mut self) {
+        COMPACTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Called after a reply settles (stream done + reveal drained). Condenses the
+/// oldest range in the background when the next prompt would cross the fixed
+/// threshold, so the next send does not wait on a second model call.
+pub fn maybe_compact_after_turn(app: &AppHandle, session_id: &str) {
+    use tauri::Emitter;
+
+    if COMPACTING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let app = app.clone();
+    let session_id = session_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let _guard = CompactionGuard;
+        let Some(state) = app.try_state::<crate::AppState>() else {
+            return;
+        };
+        let db = &state.db;
+        let enabled =
+            db.get_setting("chat.compact_enabled").ok().flatten() != Some("false".to_string());
+        if !enabled {
+            return;
+        }
+        let threshold = db
+            .get_setting("chat.compact_threshold_tokens")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(context::normalize_threshold_tokens)
+            .unwrap_or(context::DEFAULT_COMPACT_THRESHOLD_TOKENS);
+        let Ok(history) = build_history(db, &session_id) else {
+            return;
+        };
+        let estimated = match history.split_first() {
+            Some((system, rest)) => context::estimate_prompt(&system.content, rest),
+            None => 0,
+        };
+        if !context::needs_compaction(estimated, threshold) {
+            return;
+        }
+        let Ok(target) = resolve_target(db, &session_id) else {
+            return;
+        };
+        match compact_session(db, &target, &session_id).await {
+            Ok(Some(_)) => {
+                let _ = app.emit(
+                    "chat:notice",
+                    ChatNotice {
+                        session_id: session_id.clone(),
+                        message: None,
+                        reload: true,
+                    },
+                );
+            }
+            Ok(None) => {}
+            Err(message) => {
+                let _ = app.emit(
+                    "chat:notice",
+                    ChatNotice {
+                        session_id: session_id.clone(),
+                        message: Some(format!(
+                            "Couldn't condense older messages: {message}. Will retry next turn."
+                        )),
+                        reload: false,
+                    },
+                );
+            }
+        }
+    });
 }
 
 pub fn regenerate(app: &AppHandle, message_id: &str) -> Result<Message, String> {

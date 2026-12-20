@@ -87,6 +87,7 @@ export const tauriBackend: Backend = {
   messageSend: (sessionId, text, skillId) =>
     invoke<Message>("message_send", { sessionId, text, skillId: skillId ?? null }),
   messageStop: (messageId) => invoke("message_stop", { messageId }),
+  chatMaybeCompact: (sessionId) => invoke("chat_maybe_compact", { sessionId }),
   messageRegenerate: (messageId) => invoke<Message>("message_regenerate", { messageId }),
   messageEditResubmit: (messageId, text) =>
     invoke<Message>("message_edit_resubmit", { messageId, text }),
