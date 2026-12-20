@@ -1114,6 +1114,46 @@ textarea:focus-visible {
   margin-bottom: 4px;
 }
 
+/* Pending header slot: three dots while the stream is still opening. Swapped
+ * in place for .msg-thinking once reasoning arrives, or for the bubble when a
+ * model answers without thinking. */
+.thinking-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 16px;
+  margin-bottom: 4px;
+}
+
+.thinking-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: thinking-dot 1.2s ease-in-out infinite;
+}
+
+.thinking-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.thinking-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes thinking-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 .thinking-toggle {
   border: 0;
   background: transparent;
@@ -1165,6 +1205,11 @@ textarea:focus-visible {
     -webkit-background-clip: unset;
     background-clip: unset;
     color: var(--muted);
+  }
+
+  .thinking-dot {
+    animation: none;
+    opacity: 0.55;
   }
 }
 
@@ -1900,6 +1945,57 @@ textarea:focus-visible {
   flex-basis: 200px;
 }
 
+/* Key fields with an inline Remove suffix: the wrapper shares the same 240px
+ * control width as every other row, so showing Remove never shrinks the input
+ * or breaks alignment. */
+.settings-key-field {
+  display: flex;
+  align-items: center;
+  flex: 0 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.settings-row .settings-key-field input:not([type="checkbox"]) {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 4px 6px 10px;
+  outline: none;
+}
+
+.settings-key-field:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-row .settings-key-field input:focus-visible {
+  outline: none;
+}
+
+.settings-key-field .settings-row-actions {
+  flex: 0 0 auto;
+  padding-right: 4px;
+}
+
+.settings-key-field .ghost-button.tiny {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 2px 6px;
+}
+
+.settings-key-field .ghost-button.tiny:hover {
+  color: var(--ink);
+}
+
 .settings-row-column {
   flex-direction: column;
   align-items: stretch;
@@ -2263,6 +2359,10 @@ textarea:focus-visible {
 }
 
 /* The skills import tools read as one themed block in every palette. */
+.skill-add-toggle {
+  align-self: flex-start;
+}
+
 .skill-import-box {
   display: flex;
   flex-direction: column;
@@ -2416,8 +2516,9 @@ textarea:focus-visible {
 .provider-form {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding: 12px;
+  row-gap: 12px;
+  column-gap: 10px;
+  padding: 14px;
   border: 1px dashed var(--hairline);
   border-radius: 10px;
 }
@@ -2441,7 +2542,7 @@ textarea:focus-visible {
 .provider-form button {
   grid-column: span 2;
   justify-self: start;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 /* ---------------------------------------------------------------- layouts */

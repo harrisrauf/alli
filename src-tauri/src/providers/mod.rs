@@ -268,13 +268,66 @@ pub fn parse_openai_sse(data: &str) -> OpenAiSse {
     }
 }
 
+/// Providers that tag models (OpenCode: chat, image, embedding, ...) only offer
+/// chat models to the picker; untagged OpenAI-style payloads pass through.
+fn model_id(entry: &serde_json::Value) -> Option<&str> {
+    if let Some(kind) = entry.get("type").and_then(|value| value.as_str()) {
+        if !kind.eq_ignore_ascii_case("chat") {
+            return None;
+        }
+    }
+    entry.get("id").and_then(|id| id.as_str())
+}
+
+/// Extra headers for known OpenAI-compatible endpoints. Anthropic's OpenAI
+/// compatibility layer needs the Messages API version on `/models` (and accepts
+/// it on chat completions).
+fn provider_headers(base_url: &str) -> &'static [(&'static str, &'static str)] {
+    let is_anthropic = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.eq_ignore_ascii_case("api.anthropic.com"))
+        })
+        .unwrap_or(false);
+    if is_anthropic {
+        &[("anthropic-version", "2023-06-01")]
+    } else {
+        &[]
+    }
+}
+
+/// Where a provider's model list lives. Almost every OpenAI-compatible host
+/// serves it at `{base}/models`; OpenCode's chat base is `/inference/openai/v1`
+/// while its model list lives at `/inference/v1/models`.
+fn models_url(base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("");
+        if host.eq_ignore_ascii_case("opencode.ai")
+            && parsed
+                .path()
+                .trim_end_matches('/')
+                .ends_with("/inference/openai/v1")
+        {
+            let prefix = trimmed.trim_end_matches("/openai/v1");
+            return format!("{prefix}/v1/models");
+        }
+    }
+    format!("{trimmed}/models")
+}
+
 /// GET {base_url}/models. Returns model ids, sorted for stable UI ordering.
 pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>, String> {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let response = crate::http::api_client()?
+    let url = models_url(base_url);
+    let mut request = crate::http::api_client()?
         .get(url)
         .bearer_auth(api_key)
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(30));
+    for (name, value) in provider_headers(base_url) {
+        request = request.header(*name, *value);
+    }
+    let response = request
         .send()
         .await
         .map_err(|err| format!("could not reach provider: {err}"))?;
@@ -296,7 +349,7 @@ pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>
         .map(|entries| {
             entries
                 .iter()
-                .filter_map(|entry| entry.get("id").and_then(|id| id.as_str()))
+                .filter_map(model_id)
                 .map(|id| ModelInfo { id: id.to_string() })
                 .collect()
         })
@@ -307,7 +360,7 @@ pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>
         if let Some(entries) = json.as_array() {
             models = entries
                 .iter()
-                .filter_map(|entry| entry.get("id").and_then(|id| id.as_str()))
+                .filter_map(model_id)
                 .map(|id| ModelInfo { id: id.to_string() })
                 .collect();
         }
@@ -340,11 +393,11 @@ pub async fn stream_chat(
         body["reasoning_effort"] = serde_json::Value::String(effort.to_string());
     }
 
-    let send = crate::http::api_client()?
-        .post(url)
-        .bearer_auth(api_key)
-        .json(&body)
-        .send();
+    let mut request = crate::http::api_client()?.post(url).bearer_auth(api_key);
+    for (name, value) in provider_headers(base_url) {
+        request = request.header(*name, *value);
+    }
+    let send = request.json(&body).send();
 
     let response = tokio::select! {
         _ = wait_for_cancel(cancel.clone()) => {
@@ -581,6 +634,58 @@ mod tests {
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["a-model", "b-model"]);
+    }
+
+    #[tokio::test]
+    async fn lists_only_chat_models_when_type_is_tagged() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"data":[
+                    {"id":"gpt-chat","type":"chat"},
+                    {"id":"pic","type":"image"},
+                    {"id":"embed","type":"embedding"},
+                    {"id":"pick-me","type":"decision"},
+                    {"id":"untagged"},
+                    {"id":"other-chat","type":"chat"}
+                ]}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+
+        let models = list_models(&format!("{}/v1", server.uri()), "test-key")
+            .await
+            .unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["gpt-chat", "other-chat", "untagged"]);
+    }
+
+    #[test]
+    fn anthropic_compatibility_requests_carry_the_version_header() {
+        assert_eq!(
+            provider_headers("https://api.anthropic.com/v1"),
+            &[("anthropic-version", "2023-06-01")]
+        );
+        assert!(provider_headers("https://api.openai.com/v1").is_empty());
+        assert!(provider_headers("not a url").is_empty());
+    }
+
+    #[test]
+    fn resolves_model_list_urls_per_provider() {
+        assert_eq!(
+            models_url("https://api.openai.com/v1/"),
+            "https://api.openai.com/v1/models"
+        );
+        assert_eq!(
+            models_url("https://opencode.ai/inference/openai/v1"),
+            "https://opencode.ai/inference/v1/models"
+        );
+        assert_eq!(
+            models_url("https://api.deepseek.com"),
+            "https://api.deepseek.com/models"
+        );
     }
 
     #[tokio::test]

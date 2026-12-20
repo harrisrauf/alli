@@ -200,6 +200,32 @@ describe("app", () => {
     expect(url.value).toBe("https://api.commandcode.ai/provider/v1");
   });
 
+  it("offers the hosted provider presets and fills their endpoints", async () => {
+    const { root } = await mount();
+    const preset = root.querySelector<HTMLSelectElement>('[data-testid="provider-preset"]')!;
+    const id = root.querySelector<HTMLInputElement>('[data-testid="provider-id"]')!;
+    const label = root.querySelector<HTMLInputElement>('[data-testid="provider-label"]')!;
+    const url = root.querySelector<HTMLInputElement>('[data-testid="provider-url"]')!;
+    const expected: Array<[string, string, string]> = [
+      ["anthropic", "Anthropic (Claude)", "https://api.anthropic.com/v1"],
+      ["gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"],
+      ["deepseek", "DeepSeek", "https://api.deepseek.com"],
+      ["xai", "xAI (Grok)", "https://api.x.ai/v1"],
+      ["mistral", "Mistral AI", "https://api.mistral.ai/v1"],
+      ["together", "Together AI", "https://api.together.xyz/v1"],
+      ["cerebras", "Cerebras", "https://api.cerebras.ai/v1"],
+      ["opencode", "OpenCode", "https://opencode.ai/inference/openai/v1"],
+    ];
+    for (const [value, labelText, baseUrl] of expected) {
+      expect(Array.from(preset.options).some((option) => option.value === value)).toBe(true);
+      preset.value = value;
+      preset.dispatchEvent(new Event("change"));
+      expect(id.value).toBe(value);
+      expect(label.value).toBe(labelText);
+      expect(url.value).toBe(baseUrl);
+    }
+  });
+
   it("shows the default model in a fresh chat instead of No model", async () => {
     const backend = createMockBackend();
     await backend.settingsSet("default.provider_id", "commandcode");
@@ -1060,6 +1086,24 @@ describe("app", () => {
     expect(app.store.get().streamingMessageId).toBeNull();
   });
 
+  it("shows the three-dot loader from the start, then swaps to thinking and the bubble", async () => {
+    const backend = createMockBackend({ reasoningPacingMs: 400, answerPacingMs: 200 });
+    const { root } = await mountWith(backend);
+    root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
+    await waitFor(() => root.querySelectorAll('[data-testid^="library-item-"]').length > 0);
+    submitComposer(root, "hi");
+
+    await waitFor(() => root.querySelector('[data-testid="thinking-loader"]') !== null);
+    const loader = root.querySelector<HTMLElement>('[data-testid="thinking-loader"]')!;
+    expect(loader.querySelectorAll(".thinking-dot").length).toBe(3);
+    expect(loader.getAttribute("role")).toBe("status");
+    expect(loader.getAttribute("aria-label")).toBe("Thinking");
+
+    await waitFor(() => root.querySelector(".msg-thinking .thinking-text") !== null);
+    await waitFor(() => root.querySelector('[data-testid="thinking-loader"]') === null);
+    expect(root.querySelector(".msg-thinking .thinking-text")!.textContent).toContain("Weighing");
+  });
+
   it("streams the model's thinking into a collapsible block", async () => {
     const { root } = await mount();
     root.querySelector<HTMLButtonElement>('[data-testid="expanded-new-chat"]')!.click();
@@ -1319,10 +1363,20 @@ describe("app", () => {
     // Built-ins are listed and carry no delete button.
     expect(root.querySelector('[data-testid="skill-delete-builtin-summarize"]')).toBe(null);
 
+    // The paste/import area stays out of the way until Add new skill is clicked.
+    const importBox = root.querySelector<HTMLElement>('[data-testid="skill-import-box"]')!;
+    const addSkill = root.querySelector<HTMLButtonElement>('[data-testid="skill-add-toggle"]')!;
+    expect(importBox.hidden).toBe(true);
+    expect(addSkill.getAttribute("aria-expanded")).toBe("false");
+    addSkill.click();
+    expect(importBox.hidden).toBe(false);
+    expect(addSkill.getAttribute("aria-expanded")).toBe("true");
+
     const paste = root.querySelector<HTMLTextAreaElement>('[data-testid="skill-paste"]')!;
     paste.value = "---\nname: Grocery list\ndescription: Turn a mess into a tidy list.\n---\nSort it.";
     root.querySelector<HTMLButtonElement>('[data-testid="skill-import-paste"]')!.click();
     await waitFor(() => root.querySelectorAll('[data-testid^="skill-row-"]').length === 5);
+    await waitFor(() => importBox.hidden === true);
     expect(paste.value).toBe("");
     const skills = await backend.skillsList();
     const imported = skills.find((skill) => skill.name === "Grocery list")!;
@@ -1342,6 +1396,7 @@ describe("app", () => {
     });
 
     // An invalid paste shows an inline error and adds nothing.
+    addSkill.click();
     paste.value = "not a skill";
     root.querySelector<HTMLButtonElement>('[data-testid="skill-import-paste"]')!.click();
     await waitFor(
@@ -1438,11 +1493,11 @@ describe("app", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await backend.settingsGet("search.backend")).toBe("brave");
     expect(await backend.searchKeyHas("brave")).toBe(true);
-    // The staged key clears once stored; Remove appears.
+    // The staged key clears once stored; Remove appears, inside the same field wrapper.
     expect(keyInput.value).toBe("");
-    expect(
-      root.querySelector<HTMLButtonElement>('[data-testid="search-key-remove"]')!.hidden,
-    ).toBe(false);
+    const removeKey = root.querySelector<HTMLButtonElement>('[data-testid="search-key-remove"]')!;
+    expect(removeKey.hidden).toBe(false);
+    expect(keyInput.closest(".settings-key-field")?.contains(removeKey)).toBe(true);
 
     // Removing clears the stored key.
     root.querySelector<HTMLButtonElement>('[data-testid="search-key-remove"]')!.click();

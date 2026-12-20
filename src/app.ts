@@ -7,7 +7,7 @@ import { applyMarkdown } from "./markdown";
 import { matchesModelQuery } from "./model-search";
 import { marqueeShift } from "./marquee";
 import { formatSelectionQuote } from "./selection";
-import { shouldOfferJump } from "./scroll-jump";
+import { peekDelta, shouldOfferJump } from "./scroll-jump";
 import { filterSkills, matchBareSkill, parseSkillCommand, slashToken, type SkillOption } from "./skill-menu";
 import { directiveHoldStart, revealEnd, revealStep } from "./stream-reveal";
 import { Store } from "./store";
@@ -192,6 +192,9 @@ export class App {
   private readonly messageNodes = new Map<string, HTMLElement[]>();
   private readonly rowNodes = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
   private readonly rowKeys = new WeakMap<HTMLElement, string>();
+  /** UI-only assistant loader rows per transcript surface while messageSend is in flight. */
+  private readonly pendingRows = new WeakMap<HTMLElement, HTMLElement>();
+  private renderedPendingId: string | null = null;
   private readonly revealedCounts = new Map<string, number>();
   private readonly pendingCompletions = new Map<
     string,
@@ -278,6 +281,9 @@ export class App {
   private paletteSelect!: HTMLSelectElement;
   private sttUrlInput!: HTMLInputElement;
   private skills: Skill[] = [];
+  private skillImportBox: HTMLElement | null = null;
+  private skillImportToggle: HTMLButtonElement | null = null;
+  private skillPasteInput: HTMLTextAreaElement | null = null;
   private skillsListRoot: HTMLElement | null = null;
   private skillsError: HTMLElement | null = null;
   private skillsImportBusy = false;
@@ -320,6 +326,15 @@ export class App {
   private renderedSessionId: string | null = null;
   private renderedSearchHits: SearchHit[] | null = null;
   private contentStarted = false;
+  /** Optimistic assistant row shown with the three-dot loader while messageSend
+   * is in flight (shared links, provider setup). Cleared when the real row lands. */
+  private pendingAssistantId: string | null = null;
+  /** Latched for a turn as soon as the reader scrolls the transcript themselves:
+   * no automatic nudge or bottom-snap for the rest of that reply. */
+  private userControlsScroll = false;
+  /** Two one-shot nudges per reply: reveal the thinking header, then the bubble. */
+  private peekedThinking = false;
+  private peekedContent = false;
   private userScrolledAway = false;
   /** Live search progress for the streaming assistant row (transient). */
   private liveSearch: {
@@ -1273,12 +1288,13 @@ export class App {
     this.micDeviceSelect = micSelect;
     micRow.append(micLabel, micSelect);
 
-    const sttKeyRow = el("label", "settings-row", "stt-key-row");
+    const sttKeyRow = el("div", "settings-row", "stt-key-row");
     const sttKeyLabel = el("span");
     sttKeyLabel.textContent = "Speech API key";
     const sttKeyInput = el("input", "", "stt-key");
     sttKeyInput.type = "password";
-    sttKeyInput.placeholder = "optional — stored in Credential Manager";
+    sttKeyInput.placeholder = "optional - stored in Credential Manager";
+    sttKeyInput.setAttribute("aria-label", "Speech API key");
     this.sttKeyInput = sttKeyInput;
     const sttKeyRemove = el("button", "ghost-button tiny", "stt-key-remove");
     sttKeyRemove.type = "button";
@@ -1290,7 +1306,9 @@ export class App {
     this.sttKeyActions = sttKeyActions;
     sttKeyActions.hidden = !this.sttKeyStored;
     sttKeyActions.append(sttKeyRemove);
-    sttKeyRow.append(sttKeyLabel, sttKeyInput, sttKeyActions);
+    const sttKeyField = el("div", "settings-key-field");
+    sttKeyField.append(sttKeyInput, sttKeyActions);
+    sttKeyRow.append(sttKeyLabel, sttKeyField);
 
     const sttNote = el("p", "settings-note", "stt-note");
     sttNote.textContent =
@@ -1445,12 +1463,13 @@ export class App {
     this.searchBackendSelect = searchBackendSelect;
     searchBackendRow.append(searchBackendLabel, searchBackendSelect);
 
-    const searchKeyRow = el("label", "settings-row", "search-key-row");
+    const searchKeyRow = el("div", "settings-row", "search-key-row");
     const searchKeyLabel = el("span");
     searchKeyLabel.textContent = "API key";
     const searchKeyInput = el("input", "", "search-key");
     searchKeyInput.type = "password";
-    searchKeyInput.placeholder = "optional for SearXNG — stored in Credential Manager";
+    searchKeyInput.placeholder = "optional for SearXNG - stored in Credential Manager";
+    searchKeyInput.setAttribute("aria-label", "Search API key");
     this.searchKeyInput = searchKeyInput;
     const searchKeyRemove = el("button", "ghost-button tiny", "search-key-remove");
     searchKeyRemove.type = "button";
@@ -1462,7 +1481,9 @@ export class App {
     this.searchKeyActions = searchKeyActions;
     searchKeyActions.hidden = !this.searchKeyStored;
     searchKeyActions.append(searchKeyRemove);
-    searchKeyRow.append(searchKeyLabel, searchKeyInput, searchKeyActions);
+    const searchKeyField = el("div", "settings-key-field");
+    searchKeyField.append(searchKeyInput, searchKeyActions);
+    searchKeyRow.append(searchKeyLabel, searchKeyField);
 
     const searxngRow = el("label", "settings-row", "search-searxng-row");
     const searxngLabel = el("span");
@@ -1551,6 +1572,7 @@ export class App {
     const pasteInput = el("textarea", "skill-paste", "skill-paste");
     pasteInput.placeholder = "Paste a SKILL.md here (--- name / description ---)";
     pasteInput.rows = 4;
+    this.skillPasteInput = pasteInput;
     const pasteButton = el("button", "primary-button small", "skill-import-paste");
     pasteButton.type = "button";
     pasteButton.textContent = "Import pasted skill";
@@ -1580,11 +1602,22 @@ export class App {
     skillsError.hidden = true;
     this.skillsError = skillsError;
     const importBox = el("div", "skill-import-box", "skill-import-box");
+    importBox.id = "skill-import-box";
+    importBox.hidden = true;
     importBox.append(pasteInput, pasteButton, folderButton, urlRow);
+    this.skillImportBox = importBox;
+    const addButton = el("button", "ghost-button small skill-add-toggle", "skill-add-toggle");
+    addButton.type = "button";
+    addButton.textContent = "Add new skill";
+    addButton.setAttribute("aria-expanded", "false");
+    addButton.setAttribute("aria-controls", "skill-import-box");
+    addButton.addEventListener("click", () => this.setSkillImportOpen(importBox.hidden !== false));
+    this.skillImportToggle = addButton;
     skillsSection.append(
       skillsHeading,
       skillsHelper,
       this.skillsListRoot,
+      addButton,
       importBox,
       skillsError,
     );
@@ -1787,6 +1820,15 @@ export class App {
 
     for (const surface of [this.compactMessages, this.expandedMessages]) {
       surface.addEventListener("scroll", () => this.onSurfaceScroll(surface));
+      // Catch scroll intent immediately, even inside the programmatic-scroll
+      // guard window: any manual scroll takes the viewport for the rest of the turn.
+      surface.addEventListener("wheel", () => this.markUserScroll(), { passive: true });
+      surface.addEventListener("touchmove", () => this.markUserScroll(), { passive: true });
+      surface.addEventListener("keydown", (event) => {
+        if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+          this.markUserScroll();
+        }
+      });
     }
 
     this.unsubscribes.push(
@@ -1917,6 +1959,8 @@ export class App {
     this.pendingCompletions.clear();
     this.errors.clear();
     this.streamingId = null;
+    this.pendingAssistantId = null;
+    this.beginStreamScroll();
     this.contentStarted = false;
     this.userScrolledAway = false;
     this.liveSearch = null;
@@ -2085,6 +2129,12 @@ export class App {
       reasoning: "",
       interrupted: false,
     };
+    // The pending assistant row (UI-only, not a message in the store) shows the
+    // three-dot loader at the same moment, so the turn never looks stalled while
+    // links are read or the first token is in flight. The real assistant row
+    // takes over the loader when the send resolves.
+    this.beginStreamScroll();
+    this.pendingAssistantId = `pending-assistant-${now}-${Math.random().toString(36).slice(2, 8)}`;
     this.store.set({ messages: [...this.store.get().messages, pending] });
     this.scrollActiveToBottom();
 
@@ -2093,6 +2143,7 @@ export class App {
       // The backend consumed the pending capture and attachments, if any.
       this.store.set({ capturePending: null, attachments: [] });
       const page = await this.fetchWindow(sessionId);
+      this.pendingAssistantId = null;
 
       if (this.finishedStreams.delete(assistant.id)) {
         // The stream completed before we could attach; events already won.
@@ -2114,9 +2165,10 @@ export class App {
           setupNeeded: false,
         });
       }
-      this.scrollActiveToBottom();
+      if (!this.userControlsScroll) this.scrollActiveToBottom();
       await this.refreshSessions();
     } catch (err) {
+      this.pendingAssistantId = null;
       // The user turn may already be persisted; show it and surface the failure.
       const message = String(err);
       this.store.set({ capturePending: null, attachments: [] });
@@ -2234,10 +2286,59 @@ export class App {
     this.updateJumpButton();
   }
 
+  /** Any scroll the reader causes takes the viewport for the rest of the turn. */
+  private markUserScroll(): void {
+    this.userControlsScroll = true;
+  }
+
+  /** Fresh turn: reset the one-shot reveal budget. */
+  private beginStreamScroll(): void {
+    this.userControlsScroll = false;
+    this.peekedThinking = false;
+    this.peekedContent = false;
+  }
+
+  /** One-shot reveal for the start of a reply: the thinking header first, then
+   * the bubble top. Never runs after the reader has scrolled themselves. */
+  private maybePeekStream(): void {
+    const messageId = this.streamingId;
+    if (!messageId || this.userControlsScroll) return;
+    const active = this.activeMessages();
+    const row = active.querySelector<HTMLElement>(`[data-testid="message-${messageId}"]`);
+    if (!row) return;
+
+    if (!this.peekedThinking && !this.contentStarted) {
+      const thinking = row.querySelector<HTMLElement>(".msg-thinking");
+      if (thinking) {
+        this.peekedThinking = true;
+        this.peekStreamingElement(active, thinking);
+        return;
+      }
+    }
+    if (!this.peekedContent && !row.classList.contains("pending")) {
+      const content = row.querySelector<HTMLElement>(".msg-content");
+      if (content) {
+        this.peekedContent = true;
+        this.peekStreamingElement(active, content);
+      }
+    }
+  }
+
+  private peekStreamingElement(active: HTMLElement, target: HTMLElement): void {
+    const surfaceRect = active.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const delta = peekDelta(targetRect.top, surfaceRect.top + active.clientHeight, 96);
+    if (delta <= 0) return;
+    this.programmaticScrollAt = performance.now();
+    active.scrollTop += delta;
+    this.lastProgrammaticScrollTop = active.scrollTop;
+  }
+
   private onSurfaceScroll(surface: HTMLElement): void {
     if (performance.now() - this.programmaticScrollAt < 400) return;
     // Our own follow frames land exactly on the recorded position.
     if (Math.abs(surface.scrollTop - this.lastProgrammaticScrollTop) < 1) return;
+    this.markUserScroll();
     const distanceFromBottom = surface.scrollHeight - surface.scrollTop - surface.clientHeight;
     const away = distanceFromBottom > 120;
     if (away !== this.userScrolledAway) {
@@ -2279,6 +2380,7 @@ export class App {
     this.jumpUpdateQueued = true;
     requestAnimationFrame(() => {
       this.jumpUpdateQueued = false;
+      this.maybePeekStream();
       this.updateJumpButton();
     });
   }
@@ -2391,7 +2493,7 @@ export class App {
     this.streamingId = request.messageId;
     this.attachStream(request.messageId);
     this.store.set({ streamingMessageId: request.messageId });
-    this.scrollActiveToBottom();
+    if (!this.userControlsScroll) this.scrollActiveToBottom();
   }
 
   /** Refreshes the pending capture from the backend. A snipping capture also
@@ -2758,6 +2860,10 @@ export class App {
     const active = this.activeMessages();
 
     for (const node of nodes) {
+      const row = node.closest<HTMLElement>(".msg");
+      if (row && (visible.length > 0 || reasoning.length > 0)) {
+        row.querySelector(".thinking-loader")?.remove();
+      }
       // The hidden layout parses the same HTML for nothing; it catches up on
       // the next resize/stream completion. Both surfaces are still built when
       // messages change, so switching never shows an empty transcript.
@@ -2767,7 +2873,7 @@ export class App {
       }
       applyMarkdown(node, visible, { highlight: false });
       // The bubble (and its actions) only appear once real content streams.
-      node.closest<HTMLElement>(".msg")?.classList.toggle("pending", visible.length === 0);
+      row?.classList.toggle("pending", visible.length === 0);
     }
 
     // Keep the jump affordance honest as the reply grows; the viewport
@@ -2941,6 +3047,7 @@ export class App {
   private ensureThinkingBlock(content: HTMLElement, messageId: string, reasoning: string): boolean {
     const row = content.closest(".msg");
     if (!row) return false;
+    row.querySelector(".thinking-loader")?.remove();
     let block = row.querySelector<HTMLElement>(".msg-thinking");
     let created = false;
     if (!block) {
@@ -2958,6 +3065,18 @@ export class App {
       }
     }
     return created;
+  }
+
+  private buildThinkingLoader(): HTMLElement {
+    const loader = el("div", "thinking-loader", "thinking-loader");
+    loader.setAttribute("role", "status");
+    loader.setAttribute("aria-label", "Thinking");
+    for (let index = 0; index < 3; index += 1) {
+      const dot = el("span", "thinking-dot");
+      dot.setAttribute("aria-hidden", "true");
+      loader.append(dot);
+    }
+    return loader;
   }
 
   private buildThinkingBlock(messageId: string, reasoning: string, live: boolean): HTMLElement {
@@ -2983,6 +3102,7 @@ export class App {
 
   private async regenerate(messageId: string): Promise<void> {
     if (this.streamingId) return;
+    this.beginStreamScroll();
     try {
       const replacement = await this.backend.messageRegenerate(messageId);
       const sessionId = this.store.get().currentSessionId;
@@ -3007,7 +3127,7 @@ export class App {
         messagesHasMore: page.has_more,
         streamingMessageId: replacement.id,
       });
-      this.scrollActiveToBottom();
+      if (!this.userControlsScroll) this.scrollActiveToBottom();
     } catch (err) {
       this.store.set({ error: String(err) });
     }
@@ -3062,6 +3182,7 @@ export class App {
           confirmLabel: "Resubmit",
         });
         if (!answer.confirmed) return;
+        this.beginStreamScroll();
         try {
           const replacement = await this.backend.messageEditResubmit(id, textarea.value);
           if (this.finishedStreams.delete(replacement.id)) {
@@ -3081,7 +3202,7 @@ export class App {
             messagesHasMore: page.has_more,
             streamingMessageId: replacement.id,
           });
-          this.scrollActiveToBottom();
+          if (!this.userControlsScroll) this.scrollActiveToBottom();
         } catch (err) {
           this.store.set({ error: String(err) });
         }
@@ -3471,7 +3592,7 @@ export class App {
     this.sttModelInput.value = this.sttModel;
     this.sttKeyInput.value = "";
     this.sttKeyInput.placeholder = this.sttKeyStored
-      ? "stored — type to replace"
+      ? "stored - enter new"
       : "optional — stored in Credential Manager";
     this.sttKeyRemove.hidden = !this.sttKeyStored;
     this.sttKeyActions.hidden = !this.sttKeyStored;
@@ -3479,7 +3600,7 @@ export class App {
     this.searchBackendSelect.value = this.searchBackend;
     this.searchKeyInput.value = "";
     this.searchKeyInput.placeholder = this.searchKeyStored
-      ? "stored — type to replace"
+      ? "stored - enter new"
       : "optional for SearXNG — stored in Credential Manager";
     this.searchKeyRemove.hidden = !this.searchKeyStored;
     this.searchKeyActions.hidden = !this.searchKeyStored;
@@ -3572,7 +3693,7 @@ export class App {
       ? await this.backend.searchKeyHas(backend)
       : false;
     this.searchKeyInput.placeholder = this.searchKeyStored
-      ? "stored — type to replace"
+      ? "stored - enter new"
       : "optional for SearXNG — stored in Credential Manager";
     this.searchKeyRemove.hidden = !this.searchKeyStored;
     this.searchKeyActions.hidden = !this.searchKeyStored;
@@ -3924,16 +4045,19 @@ export class App {
     const liveKey = this.liveSearch
       ? `${this.liveSearch.messageId}:${this.liveSearch.phase}:${this.liveSearch.query}:${this.liveSearch.sources.length}:${this.liveSearch.sources.filter((source) => source.favicon).length}`
       : "";
+    const pendingChanged = this.pendingAssistantId !== this.renderedPendingId;
     const messagesChanged =
       state.messages !== this.renderedMessages ||
       state.streamingMessageId !== this.renderedStreamingId ||
       errorsKey !== this.renderedErrorsKey ||
-      liveKey !== this.renderedLiveKey;
+      liveKey !== this.renderedLiveKey ||
+      pendingChanged;
     if (messagesChanged) {
       this.renderedMessages = state.messages;
       this.renderedStreamingId = state.streamingMessageId;
       this.renderedErrorsKey = errorsKey;
       this.renderedLiveKey = liveKey;
+      this.renderedPendingId = this.pendingAssistantId;
       // Row-level sync: existing message nodes are never re-created, so
       // sending or receiving never replays animations or resets scroll.
       this.syncMessages(this.compactMessages);
@@ -3988,6 +4112,7 @@ export class App {
         const anchor = startNode ? startNode.nextSibling : container.firstChild;
         container.insertBefore(fragment, anchor);
       }
+      this.syncPendingRow(container);
       return;
     }
 
@@ -4027,6 +4152,24 @@ export class App {
       this.rowKeys.delete(row);
       rows.delete(id);
     }
+    this.syncPendingRow(container);
+  }
+
+  /** Appends, keeps, or removes the UI-only pending assistant loader row. It is
+   * never part of store.messages, so message counts and IDs stay untouched. */
+  private syncPendingRow(container: HTMLElement): void {
+    let row = this.pendingRows.get(container) ?? null;
+    if (!this.pendingAssistantId) {
+      row?.remove();
+      if (row) this.pendingRows.delete(container);
+      return;
+    }
+    if (!row) {
+      row = el("div", "msg msg-assistant pending", "pending-assistant");
+      row.append(this.buildThinkingLoader());
+      this.pendingRows.set(container, row);
+    }
+    if (container.lastElementChild !== row) container.append(row);
   }
 
   private unregisterMessageNodes(row: HTMLElement, messageId: string): void {
@@ -4254,6 +4397,13 @@ export class App {
 
     const reasoning = this.reasoningBuffers.get(message.id) ?? message.reasoning ?? "";
     const hasReasoning = message.role === "assistant" && reasoning.length > 0;
+    const streaming = message.role === "assistant" && this.streamingId === message.id;
+    // The header area is visible from the start: three dots while the model is
+    // still opening the stream, swapped for the thinking header once reasoning
+    // arrives, or for the bubble when a model answers without thinking.
+    if (streaming && !hasReasoning && visibleAssistantText.length === 0) {
+      row.append(this.buildThinkingLoader());
+    }
     if (hasReasoning) {
       row.append(this.buildThinkingBlock(message.id, reasoning, this.streamingId === message.id));
     }
@@ -4441,7 +4591,7 @@ export class App {
     this.skillsListRoot.replaceChildren();
     if (this.skills.length === 0) {
       const empty = el("p", "settings-note");
-      empty.textContent = "No skills yet — import one below.";
+      empty.textContent = "No skills yet - add one below.";
       this.skillsListRoot.append(empty);
       return;
     }
@@ -4480,6 +4630,19 @@ export class App {
     }
   }
 
+  /** Shows/hides the skill import panel below the "Add new skill" button. */
+  private setSkillImportOpen(open: boolean): void {
+    if (!this.skillImportBox || !this.skillImportToggle) return;
+    this.skillImportBox.hidden = !open;
+    this.skillImportToggle.setAttribute("aria-expanded", String(open));
+    this.skillImportToggle.textContent = open ? "Cancel" : "Add new skill";
+    if (open) {
+      this.skillPasteInput?.focus();
+    } else if (this.skillImportBox.contains(document.activeElement)) {
+      this.skillImportToggle.focus();
+    }
+  }
+
   private async importSkill(
     kind: SkillImportKind,
     value: string,
@@ -4492,6 +4655,7 @@ export class App {
       await this.backend.skillsImport({ kind, value });
       clear();
       await this.refreshSkills();
+      this.setSkillImportOpen(false);
     } catch (err) {
       const message = String(err);
       // Cancelling the native folder picker is a no-op, not an error.

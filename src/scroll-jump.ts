@@ -9,3 +9,10 @@ export function shouldOfferJump(
 ): boolean {
   return streaming && contentStarted && awayFromLiveEdge;
 }
+
+/** Distance to nudge a transcript so the target's top sits `margin` px above
+ * the viewport's bottom edge. Zero when it is already that visible. Used once
+ * when the start of a reply appears; never for continuous following. */
+export function peekDelta(targetTop: number, viewportBottom: number, margin: number): number {
+  return Math.max(0, Math.round(targetTop - (viewportBottom - margin)));
+}

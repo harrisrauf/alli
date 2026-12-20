@@ -374,12 +374,16 @@ test.describe("Alli UI flows (mock backend)", () => {
     await page.getByTestId("expanded-settings").click();
     await page.getByTestId("settings-tab-skills").click();
     await expect(page.locator('[data-testid^="skill-row-"]')).toHaveCount(4);
+    await expect(page.getByTestId("skill-import-box")).toBeHidden();
+    await page.getByTestId("skill-add-toggle").click();
+    await expect(page.getByTestId("skill-import-box")).toBeVisible();
     await page
       .getByTestId("skill-paste")
       .fill("---\nname: Grocery list\ndescription: Turn a mess into a tidy list.\n---\nSort it.");
     await page.getByTestId("skill-import-paste").click();
     await expect(page.locator('[data-testid^="skill-row-"]')).toHaveCount(5);
     await expect(page.getByTestId("skills-error")).toBeHidden();
+    await expect(page.getByTestId("skill-import-box")).toBeHidden();
     await page.getByTestId("settings-close").click();
 
     // Slash picker: `/sum` offers Summarize; Enter inserts `/Summarize `.
