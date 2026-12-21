@@ -1579,7 +1579,7 @@ textarea:focus-visible {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   padding: 8px 10px;
   outline: none;
 }
@@ -1618,7 +1618,7 @@ textarea:focus-visible {
   color: var(--ink);
   padding: 6px 10px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2532,6 +2532,16 @@ textarea:focus-visible {
   padding: 6px 10px;
   font: inherit;
   min-width: 0;
+}
+
+/* The native popup inherits the select's own font; 15px body text made every
+ * settings dropdown read oversized. Keep selects and their options at the
+ * secondary UI size, matching tabs, pills, and small buttons. */
+.settings-row select,
+.provider-form select,
+.settings-row select option,
+.provider-form select option {
+  font-size: 13px;
 }
 
 /* The API key spans the whole form: it is the one long, paste-me value. */
