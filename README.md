@@ -70,7 +70,7 @@ Release-build numbers from this repository, not adjectives.
 | Snip preview on screen | **0.17 s** (171 ms) |
 | Idle CPU | **0.03 to 0.17% of one core** |
 | Idle memory, whole WebView2 process tree | **~209 MB private** |
-| Installer | **4.55 MB** |
+| Installer | **4.91 MB** |
 | The whole app | **13 MB** |
 
 ## Security is architecture

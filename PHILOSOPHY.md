@@ -37,7 +37,7 @@ Release build, this repository, re-measured whenever something changes.
 | Snipping overlay on screen | 0.06 s (55 ms) |
 | Snip preview on screen | 0.17 s (171 ms) |
 | Idle CPU | 0.03 to 0.17% of one core |
-| Installer | 4.55 MB |
+| Installer | 4.91 MB |
 | The whole app | 13 MB |
 
 A claim without a measurement does not go in this document.
@@ -60,7 +60,7 @@ You always know what is going out and what is coming in.
 
 ## 13 MB, on purpose
 
-Alli is built with Rust and TypeScript and rides the rendering engine Windows already ships. The whole app is 13 MB, the installer 4.55 MB. Nothing is bundled twice, no framework sits between you and the window, and there is no updater daemon or service to babysit.
+Alli is built with Rust and TypeScript and rides the rendering engine Windows already ships. The whole app is 13 MB, the installer 4.91 MB. Nothing is bundled twice, no framework sits between you and the window, and there is no updater daemon or service to babysit.
 
 Lightweight is not a slogan here. It is the reason the app can stay open all day without asking for anything.
 
