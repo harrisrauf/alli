@@ -15,7 +15,7 @@
 [![No telemetry](https://img.shields.io/badge/telemetry-none-3c9a5f?style=flat-square)](#security-is-architecture)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f6fdf?style=flat-square)](LICENSE)
 
-[The problem](#the-problem) · [Features](#what-it-does) · [Speed](#speed-measured) · [Security](#security-is-architecture) · [FAQ](#faq) · [Install](#install) · [Philosophy](PHILOSOPHY.md)
+[The problem](#the-problem) · [Features](#what-it-does) · [Speed](#speed-measured) · [Security](#security-is-architecture) · [FAQ](#faq) · [Install](#install) · [Philosophy](PHILOSOPHY.md) · [Website](https://alli-site.up.railway.app)
 
 ## The problem
 
@@ -52,6 +52,7 @@ Ask, read, dismiss. When you are done, it hides, and the work underneath is exac
 - **Hand it a file.** Pick images or text and code files with the + in the composer, or paste an image straight from the clipboard. Up to three per message. The content rides one request, is never stored, and the transcript keeps a small attached marker.
 - **Screen awareness, on your terms.** Off, ask, or auto. Captures live in memory for a single model call, always show the indicator, and are declined while the window is hidden.
 - **Skills without the scripts.** Instructions-only skills in the agentskills.io format. Import by paste, folder, or repository URL; bundled scripts are stripped and never run. Four ship in the box: Summarize, Explain simply, Draft reply, Translate.
+- **Bring your own provider.** Presets for OpenAI, Anthropic (Claude), Google Gemini, DeepSeek, xAI (Grok), Mistral AI, Together AI, Cerebras, OpenCode, and Command Code, or any OpenAI-compatible base URL. Ollama, LM Studio, and llama.cpp are detected on their common ports.
 - **Search and read.** Web search through your Brave, Tavily, or SearXNG backend. Shared links are fetched with plain HTTP, framed as untrusted data, and answered from.
 - **Voice, local if you want it.** Click the mic, speak, review. The bundled development server transcribes on your own machine; any OpenAI-compatible speech endpoint works too.
 - **Memory with receipts.** Automatic condensation at 256k tokens, with a visible marker and the raw transcript never deleted. Name, work, and instructions travel with every request if you want them to.
@@ -126,13 +127,13 @@ There is no tab, no login, and no lost context. Alli rides over every app with o
 
 ## Install
 
-**Released builds:** download the latest Windows installer from [Releases](https://github.com/harrisrauf/ally/releases/latest).
+**Released builds:** download the latest Windows installer from [Releases](https://github.com/harrisrauf/alli/releases/latest), or visit [alli-site.up.railway.app](https://alli-site.up.railway.app).
 
 **From source:** Node.js 20 or newer, Rust stable, and the WebView2 runtime (preinstalled on Windows 11).
 
 ```bash
-git clone https://github.com/harrisrauf/ally.git
-cd ally
+git clone https://github.com/harrisrauf/alli.git
+cd alli
 git config core.hooksPath .githooks   # secret-scanning pre-commit hook
 npm ci
 npm run tauri dev                     # first Rust build takes a few minutes

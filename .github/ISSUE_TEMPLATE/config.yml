@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/harrisrauf/alli/security/policy
+    about: Do not open a public issue for vulnerabilities. Follow SECURITY.md and use private reporting.
+  - name: Website and docs
+    url: https://alli-site.up.railway.app/docs/
+    about: Setup, chords, configuration, files, voice, and privacy.

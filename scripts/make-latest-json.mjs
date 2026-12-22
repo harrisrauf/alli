@@ -22,7 +22,7 @@ const argValue = (flag) => {
   const index = args.indexOf(flag);
   return index >= 0 ? args[index + 1] : undefined;
 };
-const repo = argValue("--repo") ?? "harrisrauf/ally";
+const repo = argValue("--repo") ?? "harrisrauf/alli";
 const notes = argValue("--notes") ?? "";
 
 const bundleDir = fileURLToPath(new URL("../src-tauri/target/release/bundle/nsis/", import.meta.url));

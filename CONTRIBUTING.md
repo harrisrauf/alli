@@ -11,8 +11,8 @@ Alli is a desktop AI app for Windows, built to stay small, fast, and safe. Contr
 ## Setup
 
 ```bash
-git clone https://github.com/harrisrauf/ally.git
-cd ally
+git clone https://github.com/harrisrauf/alli.git
+cd alli
 git config core.hooksPath .githooks
 npm ci
 npm run tauri dev

@@ -1,21 +1,21 @@
-## What phase does this implement?
+## What changed
 
-Link to the specific `docs/PLAN.md` phase: {{PHASE_LINK_OR_NUMBER}}
+<!-- One or two sentences on the change. -->
 
-## Which SPEC.md requirement(s) does this satisfy?
+## Why
 
-{{REQUIREMENT_REFS}}
+<!-- The problem this solves or the request it answers. -->
 
 ## Verification
 
-- [ ] Ran the phase's verification command locally and it passed: `{{COMMAND}}`
-- [ ] All CI gates green (build, typecheck, lint, SAST, dependency scan, secret scan, tests)
-- [ ] `code-reviewer` subagent run against this diff, verdict: {{PASS | NEEDS CHANGES, resolved}}
-- [ ] `security-reviewer` subagent run if this touches auth/data-access/dependencies/external input, verdict: {{N/A | PASS}}
+- [ ] `node scripts/verify.mjs` passes locally
+- [ ] Added or updated tests for behavior changes
+- [ ] Checked the rendered UI for visual changes (screenshots attached)
 
-## Out of scope / follow-ups
+## Security and boundaries
 
-<!-- Anything noticed but deliberately not addressed here, keeps this PR scoped
-to its phase instead of growing to cover unrelated improvements. -->
+- [ ] No new outbound endpoint, secret handling path, capture path, or IPC shortcut. If any of those changed, describe the review below.
 
--
+## Notes
+
+<!-- Follow-ups or context for reviewers. -->

@@ -38,7 +38,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/harrisrauf/ally/releases/latest/download/latest.json"
+        "https://github.com/harrisrauf/alli/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczOTg3ODVFODM2Q0VDNUUKUldSZTdHeURYbmlZY3dleGZ6a1U3K0FOTnU0YVNJYzR3WTgwTVIwaWRtRkh5NHczeDJMWTRjbHQK"
     }
