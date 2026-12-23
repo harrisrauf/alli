@@ -148,6 +148,8 @@ There is no tab, no login, and no lost context. Alli rides over every app with o
 
 **Released builds:** download the latest Windows installer from [Releases](https://github.com/harrisrauf/alli/releases/latest), or visit [alli-site.up.railway.app](https://alli-site.up.railway.app).
 
+> **SmartScreen note:** The installer is signed for app updates but is not Authenticode code-signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you downloaded it from this repository's Releases page. The source is available to audit or build yourself.
+
 **From source:** Node.js 20 or newer, Rust stable, and the WebView2 runtime (preinstalled on Windows 11).
 
 ```bash
