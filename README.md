@@ -1,21 +1,54 @@
-# Alli
-
-**One chord. Your machine. An answer.**
-
 <div align="center">
+  <img src="assets/banner.png" alt="Alli logo" width="820" />
 
-<img src="assets/hero.png" alt="Alli open over a chat in the Noir dark palette" width="880">
-
+  <h3>One chord. Your machine. An answer.</h3>
+  <p>Alli is a desktop AI companion for Windows. One chord opens it over your work in 0.04 seconds, running on your own API key or a local model. The text you were reading or the region of the screen that matters is already attached. No accounts, no telemetry, and it refuses to be an agent.</p>
+  <p>
+    <a href="https://github.com/harrisrauf/alli/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-Latest-2f6fdf?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Alli for Windows" /></a>
+  </p>
+  <p>
+    <a href="https://github.com/harrisrauf/alli/releases/latest"><img src="https://img.shields.io/github/v/release/harrisrauf/alli?style=flat-square&label=release" alt="Latest release" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Platform: Windows 10/11 x64" />
+    <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Built with Tauri v2" />
+    <img src="https://img.shields.io/badge/Rust-backend-dea584?style=flat-square&logo=rust&logoColor=white" alt="Rust backend" />
+    <img src="https://img.shields.io/badge/TypeScript-frontend-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript frontend" />
+    <img src="https://img.shields.io/badge/telemetry-none-3c9a5f?style=flat-square" alt="No telemetry" />
+    <img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT License" />
+  </p>
+  <p>
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="#what-it-does">What it does</a> ·
+    <a href="#the-chords">Chords</a> ·
+    <a href="#speed-measured">Speed</a> ·
+    <a href="#security-is-architecture">Security</a> ·
+    <a href="#faq">FAQ</a> ·
+    <a href="#install">Install</a> ·
+    <a href="#contributing">Contributing</a> ·
+    <a href="https://alli-site.up.railway.app">Website</a>
+  </p>
 </div>
 
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%2010-2f6fdf?style=flat-square)](#install)
-[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20v2-24c8db?style=flat-square)](https://tauri.app)
-[![Rust](https://img.shields.io/badge/backend-Rust-dea584?style=flat-square)](#stack)
-[![TypeScript](https://img.shields.io/badge/frontend-TypeScript-3178c6?style=flat-square)](#stack)
-[![No telemetry](https://img.shields.io/badge/telemetry-none-3c9a5f?style=flat-square)](#security-is-architecture)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2f6fdf?style=flat-square)](LICENSE)
+## Screenshots
 
-[The problem](#the-problem) · [Features](#what-it-does) · [Speed](#speed-measured) · [Security](#security-is-architecture) · [FAQ](#faq) · [Install](#install) · [Philosophy](PHILOSOPHY.md) · [Website](https://alli-site.up.railway.app)
+<p align="center">
+  <img src="assets/demos/alt_shift_s.webp" alt="Alt+Shift+S over a browser page: a crop rectangle selects part of the page and the screenshot lands in Alli with the prompt ready." width="820" />
+</p>
+<p align="center"><sub><strong>Alt+Shift+S.</strong> Snip a region over any app and send it to Alli with the prompt ready.</sub></p>
+
+<p align="center">
+  <img src="assets/demos/alt_shift_c.webp" alt="Alt+Shift+C over a code editor: highlighted code lands in Alli as a quote and the answer streams back." width="820" />
+</p>
+<p align="center"><sub><strong>Alt+Shift+C.</strong> Highlight code or text anywhere and ask from the composer, without switching tabs.</sub></p>
+
+<p align="center">
+  <img src="assets/hero.png" alt="Alli open over a chat in the Noir dark palette, with sessions in the sidebar and the composer below." width="820" />
+</p>
+<p align="center"><sub>The expanded window: sessions and search in the sidebar, the thread in the middle, the composer with model and Think pills below.</sub></p>
+
+<p align="center">
+  <img src="assets/palettes.gif" alt="Alli cycling through its six palettes: Paper, Mist, Sand, Noir, Slate, and Ember." width="720" />
+</p>
+<p align="center"><sub>Six palettes: Paper, Mist, and Sand in light; Noir, Slate, and Ember in dark. The dark ones wear gold.</sub></p>
 
 ## The problem
 
@@ -28,10 +61,6 @@ That tax compounds. Interrupted work takes about 23 minutes to resume (CHI 2008)
 Alli is a desktop AI app for Windows that you summon over your work. Alt+Shift+A and it is in front of you 0.04 seconds later, running on your own API key or a local model. The text you were reading is already in the composer. The region of the screen that matters is already attached. Ctrl+J and Ctrl+L walk your history.
 
 Ask, read, dismiss. When you are done, it hides, and the work underneath is exactly where you left it.
-
-<img src="assets/palettes.gif" alt="Alli cycling through its six palettes: Paper, Mist, Sand, Noir, Slate, and Ember" width="880">
-
-*Six palettes, light and dark. The dark ones wear gold.*
 
 ## The chords
 
@@ -158,7 +187,7 @@ Tauri v2 with a Rust backend, a vanilla TypeScript frontend built by Vite, and S
 
 ## Contributing
 
-Ideas, bug reports, and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), keep the gate green, and be kind. Security reports belong in the private advisory flow described in [SECURITY.md](SECURITY.md).
+Ideas, bug reports, and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), keep the gate green, and be kind. Questions and ideas can also go to [Discussions](https://github.com/harrisrauf/alli/discussions). Security reports belong in the private advisory flow described in [SECURITY.md](SECURITY.md).
 
 If Alli earns a place on your machine, **star the repository**. Stars are how the next person finds it.
 
