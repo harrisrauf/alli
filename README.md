@@ -40,16 +40,6 @@
 </p>
 <p align="center"><sub><strong>Alt+Shift+C.</strong> Highlight code or text anywhere and ask from the composer, without switching tabs.</sub></p>
 
-<p align="center">
-  <img src="assets/hero.png" alt="Alli open over a chat in the Noir dark palette, with sessions in the sidebar and the composer below." width="820" />
-</p>
-<p align="center"><sub>The expanded window: sessions and search in the sidebar, the thread in the middle, the composer with model and Think pills below.</sub></p>
-
-<p align="center">
-  <img src="assets/palettes.gif" alt="Alli cycling through its six palettes: Paper, Mist, Sand, Noir, Slate, and Ember." width="720" />
-</p>
-<p align="center"><sub>Six palettes: Paper, Mist, and Sand in light; Noir, Slate, and Ember in dark. The dark ones wear gold.</sub></p>
-
 ## The problem
 
 Every question to an LLM costs a tab switch. Select. Screenshot. Open a browser. Type a URL. Wait for a chat UI to load. Paste. Type. Wait. Switch back.
