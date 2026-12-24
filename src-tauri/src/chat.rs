@@ -362,11 +362,14 @@ async fn compact_session(
 
     let mut collected = String::new();
     let outcome = providers::stream_chat(
-        &target.base_url,
-        &target.api_key,
-        &target.model_id,
-        &prompt,
-        None,
+        providers::ChatRequest {
+            base_url: &target.base_url,
+            api_key: &target.api_key,
+            model: &target.model_id,
+            session_id,
+            messages: &prompt,
+            reasoning_effort: None,
+        },
         Arc::new(AtomicBool::new(false)),
         |chunk| {
             if let StreamChunk::Delta(text) = chunk {
@@ -737,11 +740,14 @@ pub fn start_generation_with(
         attach_attachments(&mut history, &attachments);
 
         let outcome = providers::stream_chat(
-            &target.base_url,
-            &target.api_key,
-            &target.model_id,
-            &history,
-            reasoning_effort.as_deref(),
+            providers::ChatRequest {
+                base_url: &target.base_url,
+                api_key: &target.api_key,
+                model: &target.model_id,
+                session_id: &session_id_owned,
+                messages: &history,
+                reasoning_effort: reasoning_effort.as_deref(),
+            },
             cancel_for_task,
             move |chunk| {
                 match chunk {
@@ -1174,11 +1180,14 @@ fn continue_with_ephemeral(
         let reasoning_for_closure = reasoning_accumulator.clone();
 
         let outcome = providers::stream_chat(
-            &target.base_url,
-            &target.api_key,
-            &target.model_id,
-            &history,
-            None,
+            providers::ChatRequest {
+                base_url: &target.base_url,
+                api_key: &target.api_key,
+                model: &target.model_id,
+                session_id: &session_id_owned,
+                messages: &history,
+                reasoning_effort: None,
+            },
             cancel_for_task,
             move |chunk| match chunk {
                 StreamChunk::Delta(text) => {
@@ -2022,6 +2031,16 @@ mod tests {
         assert!(compaction.summary.contains("User likes tea."));
         assert_eq!(compaction.from_message_id.as_deref(), Some("m1"));
         assert_eq!(compaction.to_message_id.as_deref(), Some("m27"));
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0]
+                .headers
+                .get("x-session-id")
+                .and_then(|value| value.to_str().ok()),
+            Some("s")
+        );
 
         // Raw transcript untouched; a marker message appears.
         let all = db.list_messages("s").unwrap();

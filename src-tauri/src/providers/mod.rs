@@ -279,10 +279,15 @@ fn model_id(entry: &serde_json::Value) -> Option<&str> {
     entry.get("id").and_then(|id| id.as_str())
 }
 
-/// Extra headers for known OpenAI-compatible endpoints. Anthropic's OpenAI
-/// compatibility layer needs the Messages API version on `/models` (and accepts
-/// it on chat completions).
-fn provider_headers(base_url: &str) -> &'static [(&'static str, &'static str)] {
+/// Extra headers for provider requests. Anthropic's OpenAI compatibility layer
+/// needs the Messages API version on `/models` (and accepts it on chat
+/// completions). Chat requests also carry the conversation's Alli session UUID
+/// in one common header so providers that require session affinity can group
+/// turns without generating their own identifiers.
+fn provider_headers<'a>(
+    base_url: &str,
+    session_id: Option<&'a str>,
+) -> Vec<(&'static str, &'a str)> {
     let is_anthropic = reqwest::Url::parse(base_url)
         .ok()
         .and_then(|url| {
@@ -290,11 +295,14 @@ fn provider_headers(base_url: &str) -> &'static [(&'static str, &'static str)] {
                 .map(|host| host.eq_ignore_ascii_case("api.anthropic.com"))
         })
         .unwrap_or(false);
+    let mut headers = Vec::new();
     if is_anthropic {
-        &[("anthropic-version", "2023-06-01")]
-    } else {
-        &[]
+        headers.push(("anthropic-version", "2023-06-01"));
     }
+    if let Some(session_id) = session_id {
+        headers.push(("x-session-id", session_id));
+    }
+    headers
 }
 
 /// Where a provider's model list lives. Almost every OpenAI-compatible host
@@ -324,8 +332,8 @@ pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>
         .get(url)
         .bearer_auth(api_key)
         .timeout(std::time::Duration::from_secs(30));
-    for (name, value) in provider_headers(base_url) {
-        request = request.header(*name, *value);
+    for (name, value) in provider_headers(base_url, None) {
+        request = request.header(name, value);
     }
     let response = request
         .send()
@@ -371,18 +379,34 @@ pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<ModelInfo>
     Ok(models)
 }
 
+/// One chat completion request. `session_id` is Alli's existing session UUID;
+/// it is sent as `x-session-id` so providers can group turns without generating
+/// their own identifiers.
+pub struct ChatRequest<'a> {
+    pub base_url: &'a str,
+    pub api_key: &'a str,
+    pub model: &'a str,
+    pub session_id: &'a str,
+    pub messages: &'a [ChatMessage],
+    pub reasoning_effort: Option<&'a str>,
+}
+
 /// POST {base_url}/chat/completions with stream=true, invoking `on_chunk` per
 /// delta. Setup failures (unreachable, HTTP error) return Err; once the stream is
 /// open, the outcome always carries the partial text so callers never lose work.
 pub async fn stream_chat(
-    base_url: &str,
-    api_key: &str,
-    model: &str,
-    messages: &[ChatMessage],
-    reasoning_effort: Option<&str>,
+    request: ChatRequest<'_>,
     cancel: Arc<AtomicBool>,
     mut on_chunk: impl FnMut(StreamChunk) + Send,
 ) -> Result<StreamOutcome, String> {
+    let ChatRequest {
+        base_url,
+        api_key,
+        model,
+        session_id,
+        messages,
+        reasoning_effort,
+    } = request;
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let mut body = serde_json::json!({
         "model": model,
@@ -394,8 +418,8 @@ pub async fn stream_chat(
     }
 
     let mut request = crate::http::api_client()?.post(url).bearer_auth(api_key);
-    for (name, value) in provider_headers(base_url) {
-        request = request.header(*name, *value);
+    for (name, value) in provider_headers(base_url, Some(session_id)) {
+        request = request.header(name, value);
     }
     let send = request.json(&body).send();
 
@@ -488,6 +512,24 @@ mod tests {
     use super::*;
     use wiremock::matchers::{body_partial_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const TEST_SESSION_ID: &str = "123e4567-e89b-42d3-a456-426614174000";
+
+    fn test_request<'a>(
+        base_url: &'a str,
+        model: &'a str,
+        messages: &'a [ChatMessage],
+        reasoning_effort: Option<&'a str>,
+    ) -> ChatRequest<'a> {
+        ChatRequest {
+            base_url,
+            api_key: "test-key",
+            model,
+            session_id: TEST_SESSION_ID,
+            messages,
+            reasoning_effort,
+        }
+    }
 
     #[test]
     fn data_urls_are_redacted_from_error_snippets() {
@@ -634,6 +676,13 @@ mod tests {
 
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["a-model", "b-model"]);
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0].headers.get("x-session-id").is_none(),
+            "model listing is not a conversation turn and must not carry a session id"
+        );
     }
 
     #[tokio::test]
@@ -665,11 +714,11 @@ mod tests {
     #[test]
     fn anthropic_compatibility_requests_carry_the_version_header() {
         assert_eq!(
-            provider_headers("https://api.anthropic.com/v1"),
-            &[("anthropic-version", "2023-06-01")]
+            provider_headers("https://api.anthropic.com/v1", None),
+            vec![("anthropic-version", "2023-06-01")]
         );
-        assert!(provider_headers("https://api.openai.com/v1").is_empty());
-        assert!(provider_headers("not a url").is_empty());
+        assert!(provider_headers("https://api.openai.com/v1", None).is_empty());
+        assert!(provider_headers("not a url", None).is_empty());
     }
 
     #[test]
@@ -688,6 +737,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn session_header_is_provider_neutral() {
+        let session_id = "123e4567-e89b-42d3-a456-426614174000";
+        assert_eq!(
+            provider_headers("https://api.commandcode.ai/provider/v1", Some(session_id)),
+            vec![("x-session-id", session_id)]
+        );
+        assert_eq!(
+            provider_headers("https://api.openai.com/v1", Some(session_id)),
+            vec![("x-session-id", session_id)]
+        );
+        assert_eq!(
+            provider_headers("https://api.anthropic.com/v1", Some(session_id)),
+            vec![
+                ("anthropic-version", "2023-06-01"),
+                ("x-session-id", session_id)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_requests_carry_the_alli_session_id_header() {
+        let server = MockServer::start().await;
+        let session_id = "123e4567-e89b-42d3-a456-426614174000";
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+            )
+            .mount(&server)
+            .await;
+
+        for _ in 0..2 {
+            let outcome = stream_chat(
+                ChatRequest {
+                    base_url: &format!("{}/v1", server.uri()),
+                    api_key: "test-key",
+                    model: "test-model",
+                    session_id,
+                    messages: &[],
+                    reasoning_effort: None,
+                },
+                Arc::new(AtomicBool::new(false)),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, StreamOutcome::Complete(String::new()));
+        }
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests {
+            assert_eq!(
+                request
+                    .headers
+                    .get("x-session-id")
+                    .and_then(|value| value.to_str().ok()),
+                Some(session_id)
+            );
+            assert!(
+                request.headers.get("commandcode-session-id").is_none(),
+                "session identity must use only the common header"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn streams_chat_deltas_and_returns_full_text() {
         let server = MockServer::start().await;
@@ -702,15 +818,16 @@ mod tests {
 
         let mut chunks = Vec::new();
         let outcome = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "test-key",
-            "test-model",
-            &[ChatMessage {
-                role: "user".into(),
-                content: "hi".into(),
-                images: Vec::new(),
-            }],
-            None,
+            test_request(
+                &format!("{}/v1", server.uri()),
+                "test-model",
+                &[ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                    images: Vec::new(),
+                }],
+                None,
+            ),
             Arc::new(AtomicBool::new(false)),
             |chunk| chunks.push(chunk),
         )
@@ -743,15 +860,16 @@ mod tests {
 
         let mut chunks = Vec::new();
         let outcome = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "test-key",
-            "test-model",
-            &[ChatMessage {
-                role: "user".into(),
-                content: "hi".into(),
-                images: Vec::new(),
-            }],
-            None,
+            test_request(
+                &format!("{}/v1", server.uri()),
+                "test-model",
+                &[ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                    images: Vec::new(),
+                }],
+                None,
+            ),
             Arc::new(AtomicBool::new(false)),
             |chunk| chunks.push(chunk),
         )
@@ -786,11 +904,12 @@ mod tests {
             .await;
 
         let outcome = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "test-key",
-            "test-model",
-            &[],
-            Some("medium"),
+            test_request(
+                &format!("{}/v1", server.uri()),
+                "test-model",
+                &[],
+                Some("medium"),
+            ),
             Arc::new(AtomicBool::new(false)),
             |_| {},
         )
@@ -807,11 +926,7 @@ mod tests {
             .mount(&server2)
             .await;
         stream_chat(
-            &format!("{}/v1", server2.uri()),
-            "test-key",
-            "test-model",
-            &[],
-            None,
+            test_request(&format!("{}/v1", server2.uri()), "test-model", &[], None),
             Arc::new(AtomicBool::new(false)),
             |_| {},
         )
@@ -838,11 +953,7 @@ mod tests {
             .await;
 
         let outcome = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "test-key",
-            "test-model",
-            &[],
-            None,
+            test_request(&format!("{}/v1", server.uri()), "test-model", &[], None),
             Arc::new(AtomicBool::new(false)),
             |_| {},
         )
@@ -875,11 +986,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let started = std::time::Instant::now();
         let outcome = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "test-key",
-            "test-model",
-            &[],
-            None,
+            test_request(&format!("{}/v1", server.uri()), "test-model", &[], None),
             cancel,
             |_| {},
         )
@@ -906,11 +1013,14 @@ mod tests {
             .await;
 
         let err = stream_chat(
-            &format!("{}/v1", server.uri()),
-            "nope",
-            "test-model",
-            &[],
-            None,
+            ChatRequest {
+                base_url: &format!("{}/v1", server.uri()),
+                api_key: "nope",
+                model: "test-model",
+                session_id: TEST_SESSION_ID,
+                messages: &[],
+                reasoning_effort: None,
+            },
             Arc::new(AtomicBool::new(false)),
             |_| {},
         )
@@ -959,15 +1069,18 @@ mod tests {
         assert!(!models.is_empty());
 
         let outcome = stream_chat(
-            &base,
-            &key,
-            "deepseek/deepseek-v4.1-flash",
-            &[ChatMessage {
-                role: "user".into(),
-                content: "Reply with exactly: pong".into(),
-                images: Vec::new(),
-            }],
-            None,
+            ChatRequest {
+                base_url: &base,
+                api_key: &key,
+                model: "deepseek/deepseek-v4.1-flash",
+                session_id: TEST_SESSION_ID,
+                messages: &[ChatMessage {
+                    role: "user".into(),
+                    content: "Reply with exactly: pong".into(),
+                    images: Vec::new(),
+                }],
+                reasoning_effort: None,
+            },
             Arc::new(AtomicBool::new(false)),
             |_| {},
         )
@@ -1012,22 +1125,25 @@ mod tests {
             let (base, key, system) = (base.clone(), key.clone(), system.clone());
             async move {
                 stream_chat(
-                    &base,
-                    &key,
-                    "deepseek/deepseek-v4.1-flash",
-                    &[
-                        ChatMessage {
-                            role: "system".into(),
-                            content: system,
-                            images: Vec::new(),
-                        },
-                        ChatMessage {
-                            role: "user".into(),
-                            content: prompt,
-                            images: Vec::new(),
-                        },
-                    ],
-                    None,
+                    ChatRequest {
+                        base_url: &base,
+                        api_key: &key,
+                        model: "deepseek/deepseek-v4.1-flash",
+                        session_id: TEST_SESSION_ID,
+                        messages: &[
+                            ChatMessage {
+                                role: "system".into(),
+                                content: system,
+                                images: Vec::new(),
+                            },
+                            ChatMessage {
+                                role: "user".into(),
+                                content: prompt,
+                                images: Vec::new(),
+                            },
+                        ],
+                        reasoning_effort: None,
+                    },
                     Arc::new(AtomicBool::new(false)),
                     |_| {},
                 )
@@ -1094,15 +1210,18 @@ mod tests {
         let mut reasoning_chunks = 0usize;
         let mut reasoning = String::new();
         let outcome = stream_chat(
-            &base,
-            &key,
-            "deepseek/deepseek-v4.1-flash",
-            &[ChatMessage {
-                role: "user".into(),
-                content: "What is 17*23? Think briefly, then answer.".into(),
-                images: Vec::new(),
-            }],
-            Some("low"),
+            ChatRequest {
+                base_url: &base,
+                api_key: &key,
+                model: "deepseek/deepseek-v4.1-flash",
+                session_id: TEST_SESSION_ID,
+                messages: &[ChatMessage {
+                    role: "user".into(),
+                    content: "What is 17*23? Think briefly, then answer.".into(),
+                    images: Vec::new(),
+                }],
+                reasoning_effort: Some("low"),
+            },
             Arc::new(AtomicBool::new(false)),
             |chunk| {
                 if let StreamChunk::Reasoning(text) = chunk {
